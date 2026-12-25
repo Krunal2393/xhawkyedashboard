@@ -1,67 +1,51 @@
 /**
- * Mock of the single position API. Returns ONE flat array of trade-level
- * records, the same shape the real endpoint is expected to return.
+ * Demo data in exactly the shape GET /api/mwpl-ban-report returns: one flat
+ * array of base-position records and trade / position records.
  *
- * Everything in this file simulates the BACKEND. The numbers it produces
- * (positions, violation quantities, penalties) are synthetic test data and are
- * not business rules — the frontend never re-derives them this way.
+ * Used only when the mock is switched on (see positionApi.ts). The real sample
+ * database currently has no trades in banned scrips, so this is the way to see
+ * violations, penalties and busy drill-downs on screen.
  *
- * Data is generated from a fixed seed, so every load returns identical records.
+ * Everything here simulates the DATABASE. Quantities, prices and deltas are
+ * synthetic. Violations and penalties are NOT generated here — they come out
+ * of the same frontend rules that run on live data.
  *
- * URL switches for manual testing:
+ * Generated from a fixed seed, so every load returns identical records.
+ *
+ * URL switches:
  *   ?mock=error        the request fails
  *   ?mock=empty        the request succeeds with no records
- *   ?mockClients=2000  number of clients to generate (default 18)
+ *   ?mockClients=2000  number of clients to generate (default 16)
  */
 import type { ApiRecord } from '../types/position.types';
 import { roundTo } from '../utils/positionCalculations';
 
-interface SymbolSpec {
+interface ScripSpec {
   Symbol: string;
-  Product: string;
-  Exchange: string;
-  Segment: string;
   lotSize: number;
   spot: number;
   strikeStep: number;
-  priceDecimals: number;
 }
 
-const SYMBOLS: SymbolSpec[] = [
-  { Symbol: 'NIFTY', Product: 'INDEX', Exchange: 'NSE', Segment: 'NFO', lotSize: 75, spot: 26142.35, strikeStep: 50, priceDecimals: 2 },
-  { Symbol: 'BANKNIFTY', Product: 'INDEX', Exchange: 'NSE', Segment: 'NFO', lotSize: 35, spot: 59218.6, strikeStep: 100, priceDecimals: 2 },
-  { Symbol: 'RELIANCE', Product: 'STOCK', Exchange: 'NSE', Segment: 'NFO', lotSize: 500, spot: 1542.8, strikeStep: 20, priceDecimals: 2 },
-  { Symbol: 'HDFCBANK', Product: 'STOCK', Exchange: 'NSE', Segment: 'NFO', lotSize: 550, spot: 998.45, strikeStep: 10, priceDecimals: 2 },
-  { Symbol: 'ICICIBANK', Product: 'STOCK', Exchange: 'NSE', Segment: 'NFO', lotSize: 700, spot: 1386.2, strikeStep: 20, priceDecimals: 2 },
-  { Symbol: 'INFY', Product: 'STOCK', Exchange: 'NSE', Segment: 'NFO', lotSize: 400, spot: 1611.75, strikeStep: 20, priceDecimals: 2 },
-  { Symbol: 'TCS', Product: 'STOCK', Exchange: 'NSE', Segment: 'NFO', lotSize: 175, spot: 3248.1, strikeStep: 20, priceDecimals: 2 },
-  { Symbol: 'SBIN', Product: 'STOCK', Exchange: 'NSE', Segment: 'NFO', lotSize: 750, spot: 912.3, strikeStep: 10, priceDecimals: 2 },
-  { Symbol: 'USDINR', Product: 'CURRENCY', Exchange: 'NSE', Segment: 'CDS', lotSize: 1000, spot: 89.4225, strikeStep: 0.25, priceDecimals: 4 },
-  { Symbol: 'GOLD', Product: 'COMMODITY', Exchange: 'MCX', Segment: 'COM', lotSize: 100, spot: 128450, strikeStep: 500, priceDecimals: 2 },
-  { Symbol: 'CRUDEOIL', Product: 'COMMODITY', Exchange: 'MCX', Segment: 'COM', lotSize: 100, spot: 5236, strikeStep: 50, priceDecimals: 2 },
+/** Scrips "in the ban period" for the demo. */
+const BANNED_SCRIPS: ScripSpec[] = [
+  { Symbol: 'SAIL', lotSize: 4700, spot: 154.46, strikeStep: 5 },
+  { Symbol: 'MANAPPURAM', lotSize: 3000, spot: 278.3, strikeStep: 5 },
+  { Symbol: 'AMBUJACEM', lotSize: 1050, spot: 326.95, strikeStep: 10 },
+  { Symbol: 'KAYNES', lotSize: 100, spot: 2812.5, strikeStep: 50 },
+  { Symbol: 'RBLBANK', lotSize: 3175, spot: 301.15, strikeStep: 5 },
+  { Symbol: 'SAMMAANCAP', lotSize: 4300, spot: 148.2, strikeStep: 2.5 },
 ];
 
-const BRANCHES = [
-  { BranchId: 'MUM001', Zone: 'West', dealers: ['DLR-MUM-01', 'DLR-MUM-02', 'DLR-MUM-03'] },
-  { BranchId: 'MUM002', Zone: 'West', dealers: ['DLR-MUM-04', 'DLR-MUM-05'] },
-  { BranchId: 'AHM001', Zone: 'West', dealers: ['DLR-AHM-01', 'DLR-AHM-02'] },
-  { BranchId: 'JAI001', Zone: 'North', dealers: ['DLR-JAI-01', 'DLR-JAI-02'] },
-  { BranchId: 'JAI002', Zone: 'North', dealers: ['DLR-JAI-03', 'DLR-JAI-04'] },
-  { BranchId: 'JOD001', Zone: 'North', dealers: ['DLR-JOD-01', 'DLR-JOD-02'] },
-  { BranchId: 'DEL001', Zone: 'North', dealers: ['DLR-DEL-01', 'DLR-DEL-02', 'DLR-DEL-03'] },
-  { BranchId: 'BLR001', Zone: 'South', dealers: ['DLR-BLR-01', 'DLR-BLR-02'] },
-  { BranchId: 'CHN001', Zone: 'South', dealers: ['DLR-CHN-01', 'DLR-CHN-02'] },
-  { BranchId: 'HYD001', Zone: 'South', dealers: ['DLR-HYD-01', 'DLR-HYD-02'] },
-  { BranchId: 'KOL001', Zone: 'East', dealers: ['DLR-KOL-01', 'DLR-KOL-02'] },
-];
+const TRADING_MEMBER = '90372';
+const CLEARING_MEMBER = 'M70117';
+const DEALERS = ['JVSS02', 'JVSS04', 'JVSS07', 'JVGC04', 'JVGC08', 'JVST024', 'JVST029', 'JVRK04', 'JVN02', 'SPSS02'];
+const CLIENT_PREFIXES = ['M', 'J', 'N', 'D', 'K', 'R', 'S'];
 
-const FIRST_NAMES = ['Rajesh', 'Priya', 'Amit', 'Sunita', 'Vikram', 'Neha', 'Suresh', 'Kavita', 'Arjun', 'Meera', 'Rohit', 'Anjali', 'Manoj', 'Deepa', 'Sanjay', 'Pooja'];
-const SURNAMES = ['Shah', 'Mehta', 'Agarwal', 'Iyer', 'Reddy', 'Singhania', 'Chatterjee', 'Joshi', 'Rathore', 'Patel', 'Nair', 'Gupta'];
-const REMARKS = ['Hedge against cash holding', 'Rolled from previous expiry', 'Client call order', 'Algo slice'];
-
-const TRADE_DATE = '2026-12-24';
-const NEAR_EXPIRY = { code: '26DEC', date: '2026-12-29' };
-const NEXT_EXPIRY = { code: '27JAN', date: '2027-01-25' };
+const EXPIRY = '2026-12-29 00:00:00';
+const EXPIRY_LABEL = '29Dec2026';
+const BASE_DATE = '2026-12-21';
+const TRADE_DAY = '2026-12-24';
 const MARKET_OPEN_SECONDS = 9 * 3600 + 15 * 60;
 const MARKET_CLOSE_SECONDS = 15 * 3600 + 29 * 60 + 59;
 
@@ -77,14 +61,14 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-interface ScriptSpec {
+interface ContractSpec {
   SCRIPT: string;
-  InstrumentType: 'FUT' | 'OPT';
-  ExpiryDate: string;
-  StrikePrice: number | null;
+  InstrumentType: 'FUTSTK' | 'OPTSTK';
+  StrikePrice: number;
   OptionType: 'CE' | 'PE' | null;
   LTP: number;
   SPAN_DELTA: number;
+  xToken: number;
 }
 
 function formatClock(totalSeconds: number): string {
@@ -92,10 +76,9 @@ function formatClock(totalSeconds: number): string {
   return `${pad(Math.floor(totalSeconds / 3600))}:${pad(Math.floor((totalSeconds % 3600) / 60))}:${pad(totalSeconds % 60)}`;
 }
 
-export function generateMockPositionRecords(clientCount = 18, seed = 20261224): ApiRecord[] {
+export function generateMockPositionRecords(clientCount = 16, seed = 20261224): ApiRecord[] {
   const random = mulberry32(seed);
   const int = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
-  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
   const sample = <T,>(items: readonly T[], count: number): T[] => {
     const pool = [...items];
     const chosen: T[] = [];
@@ -105,125 +88,151 @@ export function generateMockPositionRecords(clientCount = 18, seed = 20261224): 
     return chosen;
   };
 
-  // Market data is per script, so it is built once and shared by every client.
-  const scriptsBySymbol = new Map<string, ScriptSpec[]>();
-  for (const spec of SYMBOLS) {
-    const atm = roundTo(Math.round(spec.spot / spec.strikeStep) * spec.strikeStep, 2);
-    const callStrike = roundTo(atm + spec.strikeStep * 2, 2);
-    const putStrike = roundTo(atm - spec.strikeStep * 2, 2);
-    const premium = () => roundTo(spec.spot * (0.006 + random() * 0.012), spec.priceDecimals);
-    scriptsBySymbol.set(spec.Symbol, [
-      { SCRIPT: `${spec.Symbol}${NEAR_EXPIRY.code}FUT`, InstrumentType: 'FUT', ExpiryDate: NEAR_EXPIRY.date, StrikePrice: null, OptionType: null, LTP: roundTo(spec.spot * 1.0012, spec.priceDecimals), SPAN_DELTA: 1 },
-      { SCRIPT: `${spec.Symbol}${NEXT_EXPIRY.code}FUT`, InstrumentType: 'FUT', ExpiryDate: NEXT_EXPIRY.date, StrikePrice: null, OptionType: null, LTP: roundTo(spec.spot * 1.0068, spec.priceDecimals), SPAN_DELTA: 1 },
-      { SCRIPT: `${spec.Symbol}${NEAR_EXPIRY.code}${callStrike}CE`, InstrumentType: 'OPT', ExpiryDate: NEAR_EXPIRY.date, StrikePrice: callStrike, OptionType: 'CE', LTP: premium(), SPAN_DELTA: roundTo(0.32 + random() * 0.3, 2) },
-      { SCRIPT: `${spec.Symbol}${NEAR_EXPIRY.code}${putStrike}PE`, InstrumentType: 'OPT', ExpiryDate: NEAR_EXPIRY.date, StrikePrice: putStrike, OptionType: 'PE', LTP: premium(), SPAN_DELTA: roundTo(-(0.32 + random() * 0.3), 2) },
+  // Contract master: built once, shared by every client.
+  let token = 58_880;
+  const contractsBySymbol = new Map<string, ContractSpec[]>();
+  for (const scrip of BANNED_SCRIPS) {
+    const atm = roundTo(Math.round(scrip.spot / scrip.strikeStep) * scrip.strikeStep, 2);
+    const call = roundTo(atm + scrip.strikeStep, 2);
+    const put = roundTo(atm - scrip.strikeStep, 2);
+    const premium = () => roundTo(scrip.spot * (0.008 + random() * 0.02), 2);
+    contractsBySymbol.set(scrip.Symbol, [
+      { SCRIPT: `${scrip.Symbol} ${EXPIRY_LABEL} FUTURES`, InstrumentType: 'FUTSTK', StrikePrice: 0, OptionType: null, LTP: roundTo(scrip.spot * 1.0015, 2), SPAN_DELTA: 1, xToken: (token += 7) },
+      { SCRIPT: `${scrip.Symbol} ${EXPIRY_LABEL} ${call} CE`, InstrumentType: 'OPTSTK', StrikePrice: call, OptionType: 'CE', LTP: premium(), SPAN_DELTA: roundTo(0.3 + random() * 0.3, 2), xToken: (token += 7) },
+      { SCRIPT: `${scrip.Symbol} ${EXPIRY_LABEL} ${put} PE`, InstrumentType: 'OPTSTK', StrikePrice: put, OptionType: 'PE', LTP: premium(), SPAN_DELTA: roundTo(-(0.3 + random() * 0.3), 2), xToken: (token += 7) },
     ]);
   }
 
+  // Client 0 is the proprietary account (client code = trading member code).
+  const clients: string[] = [TRADING_MEMBER];
+  const used = new Set(clients);
+  while (clients.length < clientCount) {
+    const code = `${CLIENT_PREFIXES[int(0, CLIENT_PREFIXES.length - 1)]}${String(int(1, clientCount * 4 + 60)).padStart(3, '0')}`;
+    if (!used.has(code)) {
+      used.add(code);
+      clients.push(code);
+    }
+  }
+
   const records: ApiRecord[] = [];
-  const usedClientIds = new Set<string>();
-  let tradeSequence = 80_014_500;
-  let orderSequence = 45_210_000;
+  let baseId = 0;
+  let tradeId = 0;
+  let orderNo = 181_543_700;
+  let tradeNo = 3_710_700;
 
-  for (let c = 0; c < clientCount; c += 1) {
-    const branch = BRANCHES[c % BRANCHES.length];
-    const surname = pick(SURNAMES);
-    let ClientID = '';
-    do {
-      ClientID = `${branch.BranchId.slice(0, 3)}${int(10000, 99999)}`;
-    } while (usedClientIds.has(ClientID));
-    usedClientIds.add(ClientID);
-    const NAME = `${pick(FIRST_NAMES)} ${surname}`;
-    const FAMILY = `FAM-${surname.toUpperCase()}`;
+  for (const ClientID of clients) {
+    const isPro = ClientID === TRADING_MEMBER;
+    const NAME = isPro ? 'PRO' : ClientID;
+    const BranchId = isPro ? 'PRO' : 'CLIENT';
+    const size = isPro ? 6 : 1; // the house carries far larger positions
+    const scrips = isPro ? BANNED_SCRIPS : sample(BANNED_SCRIPS, int(1, 3));
 
-    for (const spec of sample(SYMBOLS, int(2, 4))) {
-      const scripts = scriptsBySymbol.get(spec.Symbol) ?? [];
-      const pending: ApiRecord[] = [];
-      let clientSymbolEod = 0;
+    for (const scrip of scrips) {
+      const contracts = contractsBySymbol.get(scrip.Symbol) ?? [];
+      for (const contract of sample(contracts, int(1, isPro ? 3 : 2))) {
+        const common = {
+          ClientID,
+          Symbol: scrip.Symbol,
+          NAME,
+          SCRIPT: contract.SCRIPT,
+          Zone: '',
+          BranchId,
+          Product: '',
+          LTP: contract.LTP,
+          SPOT: scrip.spot,
+          SPAN_DELTA: contract.SPAN_DELTA,
+          TMCode: TRADING_MEMBER,
+          InstrumentType: contract.InstrumentType,
+          Expiry: EXPIRY,
+          StrikePrice: contract.StrikePrice,
+          OptionType: contract.OptionType,
+          xToken: contract.xToken,
+        };
 
-      for (const DEALERID of sample(branch.dealers, int(1, branch.dealers.length))) {
-        for (const script of sample(scripts, int(1, 3))) {
-          // Position-level values: identical on every trade row of this dealer + script.
-          const BASE_POS = random() < 0.25 ? 0 : int(-8, 8) * spec.lotSize;
-          const trades = Array.from({ length: int(1, 5) }, () => ({
-            side: random() < 0.55 ? ('B' as const) : ('S' as const),
-            qty: int(1, 6) * spec.lotSize,
-          }));
-          const net = trades.reduce((sum, t) => sum + (t.side === 'B' ? t.qty : -t.qty), 0);
-          const CF_POSN = BASE_POS + net;
-          const FutEqBasePosition = roundTo(BASE_POS * script.SPAN_DELTA, 0);
-          const FutEqEODPosition = roundTo(CF_POSN * script.SPAN_DELTA, 0);
-          clientSymbolEod += FutEqEODPosition;
+        // Position when the scrip entered the ban (MWPLBASEPOS02).
+        const baseQty = random() < 0.15 ? 0 : int(-6, 10) * size * scrip.lotSize;
+        if (baseQty !== 0) {
+          records.push({
+            RecordId: `B${(baseId += 1)}`,
+            RecordSource: 'BASE',
+            ...common,
+            DEALERID: null,
+            BaseQty: baseQty,
+            IntradayBuyQty: 0,
+            IntradaySellQty: 0,
+            PositionQty: 0,
+            BaseDate: BASE_DATE,
+            ClearingMemberCode: CLEARING_MEMBER,
+          });
+          // Opening position carried into today (ClientPositionDaily, type BD).
+          records.push({
+            RecordId: `T${(tradeId += 1)}`,
+            RecordSource: 'TRADE',
+            ...common,
+            DEALERID: null,
+            BaseQty: 0,
+            IntradayBuyQty: 0,
+            IntradaySellQty: 0,
+            PositionQty: baseQty,
+            PositionType: 'BD',
+            DealerBranchId: null,
+            BuySell: 0,
+            TradeQty: 0,
+            TrdPrice: 0,
+            BOD: baseQty,
+            OrderNo: null,
+            TradeNo: null,
+            TrdTime: null,
+            DataDt: `${TRADE_DAY} 08:45:00.000`,
+          });
+        }
 
-          let clock = MARKET_OPEN_SECONDS + int(0, 3600);
-          for (const trade of trades) {
-            clock = Math.min(clock + int(45, 2400), MARKET_CLOSE_SECONDS);
-            tradeSequence += int(1, 9);
-            orderSequence += int(1, 97);
+        // Today's trades. Most clients trade lightly or not at all in a banned scrip.
+        if (random() < 0.3) continue;
+        // Reducing trades are allowed; some dealers add to the position, which is the violation.
+        const reducing = random() < 0.55;
+        const reduceSide = baseQty >= 0 ? 2 : 1;
+        for (const dealer of sample(DEALERS, isPro ? int(2, 4) : 1)) {
+          let clock = MARKET_OPEN_SECONDS + int(0, 5400);
+          for (let i = int(1, isPro ? 6 : 3); i > 0; i -= 1) {
+            const BuySell = random() < (reducing ? 0.85 : 0.2) ? reduceSide : 3 - reduceSide;
+            const TradeQty = int(1, 3) * scrip.lotSize;
+            clock = Math.min(clock + int(40, 2400), MARKET_CLOSE_SECONDS);
+            orderNo += int(1, 90);
+            tradeNo += int(1, 9);
             const record: ApiRecord = {
-              ClientID,
-              Symbol: spec.Symbol,
-              NAME,
-              DEALERID,
-              SCRIPT: script.SCRIPT,
-              Zone: branch.Zone,
-              BranchId: branch.BranchId,
-              FAMILY,
-              Product: spec.Product,
-              FutEqBasePosition,
-              FutEqEODPosition,
-              IntradayBuyQty: trade.side === 'B' ? trade.qty : 0,
-              IntradaySellQty: trade.side === 'S' ? trade.qty : 0,
-              BASE_POS,
-              CF_POSN,
-              LTP: script.LTP,
-              SPOT: spec.spot,
-              SPAN_DELTA: script.SPAN_DELTA,
-              NewQty: trade.side === 'B' ? trade.qty : -trade.qty,
-              NewCurrentFutEqOI: Math.abs(FutEqEODPosition),
-              ViolationFlag: false,
-              ViolationQty: 0,
-              PENALTY: 0,
-              TradeDate: TRADE_DATE,
-              Exchange: spec.Exchange,
-              Segment: spec.Segment,
-              OrderId: `13000000${orderSequence}`,
-              TradeId: String(tradeSequence),
-              TradePrice: roundTo(script.LTP * (0.996 + random() * 0.008), spec.priceDecimals),
-              TradeQty: trade.qty,
-              Side: trade.side,
-              TradeTime: formatClock(clock),
-              InstrumentType: script.InstrumentType,
-              ExpiryDate: script.ExpiryDate,
-              StrikePrice: script.StrikePrice,
-              OptionType: script.OptionType,
-              LotSize: spec.lotSize,
+              RecordId: `T${(tradeId += 1)}`,
+              RecordSource: 'TRADE',
+              ...common,
+              DEALERID: dealer,
+              BaseQty: 0,
+              IntradayBuyQty: BuySell === 1 ? TradeQty : 0,
+              IntradaySellQty: BuySell === 2 ? TradeQty : 0,
+              PositionQty: BuySell === 1 ? TradeQty : -TradeQty,
+              PositionType: 'TD',
+              DealerBranchId: dealer.slice(0, 4),
+              BuySell,
+              TradeQty,
+              TrdPrice: roundTo(contract.LTP * (0.995 + random() * 0.01), 2),
+              BOD: 0,
+              OrderNo: `1300000${orderNo}`,
+              TradeNo: String(tradeNo),
+              TrdTime: `${TRADE_DAY} ${formatClock(clock)}.000`,
+              DataDt: `${TRADE_DAY} 16:32:48.723`,
             };
             // Optional field: present on some records only, to exercise Level 3.
-            if (random() < 0.2) record.Remarks = pick(REMARKS);
-            pending.push(record);
+            if (random() < 0.15) record.Remarks = 'Square-off instruction from RMS';
+            records.push(record);
           }
         }
-      }
-
-      // Simulated backend surveillance result for this client + symbol.
-      // Synthetic numbers only — NOT the real violation / penalty rule.
-      const limit = int(5, 16) * spec.lotSize;
-      const ViolationQty = Math.max(0, Math.abs(clientSymbolEod) - limit);
-      const ViolationFlag = ViolationQty > 0;
-      const PENALTY = ViolationFlag ? roundTo(ViolationQty * spec.spot * 0.0005, 2) : 0;
-      for (const record of pending) {
-        record.ViolationFlag = ViolationFlag;
-        record.ViolationQty = ViolationQty;
-        record.PENALTY = PENALTY;
-        records.push(record);
       }
     }
   }
 
-  // The same trade delivered twice, as a real feed occasionally does.
+  // The same row delivered twice, as a feed occasionally does.
   // The processor must keep only one of them.
-  if (records.length > 6) records.push({ ...records[6] });
+  const firstTrade = records.find((record) => record.PositionType === 'TD');
+  if (firstTrade) records.push({ ...firstTrade });
 
   return records;
 }
@@ -245,7 +254,7 @@ function optionsFromUrl(): MockPositionApiOptions {
   };
 }
 
-/** Same signature as the real service: one call, one complete response. */
+/** Same contract as the live service: one call, one complete response. */
 export function fetchMockPositions(options: MockPositionApiOptions = {}): Promise<ApiRecord[]> {
   const { delayMs = 650, scenario = 'data', clientCount } = { ...optionsFromUrl(), ...options };
   return new Promise((resolve, reject) => {

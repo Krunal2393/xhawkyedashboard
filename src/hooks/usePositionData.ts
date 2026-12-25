@@ -14,6 +14,10 @@ export interface PositionData {
   data: ProcessedPositionData | null;
   processingMs: number;
   apiCallCount: number;
+  /** True while a request is running, including a refresh of data already on screen. */
+  isFetching: boolean;
+  /** When the data on screen arrived (ISO time). */
+  updatedAt: string | null;
   reload: () => void;
 }
 
@@ -24,21 +28,29 @@ export interface PositionData {
 export function usePositionData(): PositionData {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [requestToken, setRequestToken] = useState(0);
+  const [isFetching, setIsFetching] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   // Guards against React StrictMode running the effect twice in development.
   const issuedToken = useRef(-1);
 
   useEffect(() => {
     if (issuedToken.current === requestToken) return;
     issuedToken.current = requestToken;
-    setState({ status: 'loading' });
+    // A refresh keeps the rows on screen until the new ones arrive.
+    setState((current) => (current.status === 'ready' ? current : { status: 'loading' }));
+    setIsFetching(true);
     fetchPositions().then(
       (records) => {
-        if (issuedToken.current === requestToken) setState({ status: 'ready', records });
+        if (issuedToken.current !== requestToken) return;
+        setState({ status: 'ready', records });
+        setUpdatedAt(new Date().toISOString());
+        setIsFetching(false);
       },
       (error: unknown) => {
         if (issuedToken.current !== requestToken) return;
         const message = error instanceof Error ? error.message : 'The position data could not be loaded.';
         setState({ status: 'error', message });
+        setIsFetching(false);
       },
     );
   }, [requestToken]);
@@ -61,6 +73,8 @@ export function usePositionData(): PositionData {
     data: processed?.data ?? null,
     processingMs: processed?.processingMs ?? 0,
     apiCallCount: getPositionApiCallCount(),
+    isFetching,
+    updatedAt,
     reload,
   };
 }

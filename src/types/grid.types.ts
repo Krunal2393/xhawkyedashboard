@@ -9,8 +9,15 @@ export interface GridColumn<Row> {
   /** Pixel width; tables use fixed layout so columns never jump on expand. */
   width: number;
   getValue: (row: Row) => CellValue;
-  /** 'signed' colours negatives, 'alert' colours any non-zero value. */
-  tone?: 'signed' | 'alert';
+  /**
+   * 'signed' colours negatives, 'alert' colours any non-zero value,
+   * 'gain' colours profit green and loss red (MTM / PNL columns).
+   */
+  tone?: 'signed' | 'alert' | 'gain';
+  /** Show the sum of this column in the totals row (report grids). */
+  total?: boolean;
+  /** Makes the cell a link, e.g. to the same client on another screen. */
+  getHref?: (row: Row) => string | null;
 }
 
 export type SortDirection = 'asc' | 'desc';

@@ -1,0 +1,796 @@
+/* Report grid — additions on top of position-grid.css. */
+
+/* Totals row, pinned to the bottom of the scroll area. */
+.rg-total {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--surface-raised);
+  border-top: 1px solid var(--border-strong);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rg-total.is-negative {
+  color: var(--negative);
+}
+
+.rg-scroll--nested {
+  max-height: 440px;
+}
+
+.rg-toolbar--nested {
+  padding: 6px 10px;
+  gap: 6px 10px;
+}
+
+.rg-toolbar--nested .pg-search {
+  flex: 0 1 220px;
+  height: 28px;
+}
+
+.pg-panel .pg-pagination {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* Checkbox value filter -------------------------------------------------- */
+
+.rg-value-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rg-value-button:hover {
+  background: var(--surface-raised);
+}
+
+.rg-value-button.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.rg-value-button__label {
+  color: var(--text-muted);
+}
+
+.rg-value-button__value {
+  font-weight: 550;
+}
+
+.rg-toolbar--nested .rg-value-button {
+  height: 28px;
+}
+
+.rg-value-search {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.rg-value-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0 -4px;
+  scrollbar-width: thin;
+}
+
+.rg-value-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.rg-value-option:hover {
+  background: var(--row-hover);
+}
+
+.rg-value-option span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rg-value-option--all {
+  color: var(--text-muted);
+}
+
+.rg-value-empty {
+  padding: 8px 4px;
+  color: var(--text-muted);
+}
+
+/* Notes about missing reference data ------------------------------------- */
+
+.pm-notes {
+  margin: 0;
+  padding: 8px 12px 8px 30px;
+  border: 1px solid var(--warn-border);
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--text);
+}
+
+.pm-notes li + li {
+  margin-top: 2px;
+}
+
+/* App navigation ---------------------------------------------------------- */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.app-nav__brand {
+  margin-right: 18px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.app-nav a {
+  padding: 11px 12px 9px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.app-nav a:hover {
+  color: var(--text);
+}
+
+.app-nav a[aria-current='page'] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+.app-nav__theme {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.app-nav__theme:hover {
+  background: var(--surface-raised);
+}
+
+.app-page {
+  flex: 1;
+  min-height: 0;
+}
+
+.rg-total.is-positive {
+  color: var(--ok);
+}
+
+/* Grouped table: fills the grid frame under the toolbar. */
+.rg-bare {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Frozen columns ----------------------------------------------------------
+   The table gets .rg-f1 … .rg-fN (one per frozen cell, the expander included)
+   and --rg-left-N offsets. :where() keeps the specificity low so the normal
+   hover / expanded row colours still win on frozen cells. */
+:where(.rg-f1 > * > tr:not(.pg-expansion)) > :nth-child(1) {
+  position: sticky;
+  left: var(--rg-left-1);
+}
+:where(.rg-f2 > * > tr:not(.pg-expansion)) > :nth-child(2) {
+  position: sticky;
+  left: var(--rg-left-2);
+}
+:where(.rg-f3 > * > tr:not(.pg-expansion)) > :nth-child(3) {
+  position: sticky;
+  left: var(--rg-left-3);
+}
+:where(.rg-f4 > * > tr:not(.pg-expansion)) > :nth-child(4) {
+  position: sticky;
+  left: var(--rg-left-4);
+}
+:where(.rg-f5 > * > tr:not(.pg-expansion)) > :nth-child(5) {
+  position: sticky;
+  left: var(--rg-left-5);
+}
+
+:where(.pg-table[class*='rg-f'] > tbody > tr:not(.pg-expansion)) > td {
+  background: var(--surface);
+}
+
+.pg-panel--detail :where(.pg-table[class*='rg-f'] > tbody > tr:not(.pg-expansion)) > td {
+  background: var(--surface);
+}
+
+.rg-f1 > tbody > tr:not(.pg-expansion) > td:nth-child(1), .rg-f2 > tbody > tr:not(.pg-expansion) > td:nth-child(2), .rg-f3 > tbody > tr:not(.pg-expansion) > td:nth-child(3), .rg-f4 > tbody > tr:not(.pg-expansion) > td:nth-child(4), .rg-f5 > tbody > tr:not(.pg-expansion) > td:nth-child(5) {
+  z-index: 1;
+}
+
+.rg-f1 > thead > tr > th:nth-child(1), .rg-f2 > thead > tr > th:nth-child(2), .rg-f3 > thead > tr > th:nth-child(3), .rg-f4 > thead > tr > th:nth-child(4), .rg-f5 > thead > tr > th:nth-child(5) {
+  z-index: 4;
+}
+
+.rg-f1 > tfoot > tr > td:nth-child(1), .rg-f2 > tfoot > tr > td:nth-child(2), .rg-f3 > tfoot > tr > td:nth-child(3), .rg-f4 > tfoot > tr > td:nth-child(4), .rg-f5 > tfoot > tr > td:nth-child(5) {
+  z-index: 3;
+}
+
+/* A line after the last frozen column shows where the scrolling part starts. */
+.rg-fl1 > * > tr:not(.pg-expansion) > :nth-child(1), .rg-fl2 > * > tr:not(.pg-expansion) > :nth-child(2), .rg-fl3 > * > tr:not(.pg-expansion) > :nth-child(3), .rg-fl4 > * > tr:not(.pg-expansion) > :nth-child(4), .rg-fl5 > * > tr:not(.pg-expansion) > :nth-child(5) {
+  box-shadow: inset -1px 0 0 var(--border-strong);
+}
+
+/* Column settings and saved views ------------------------------------------ */
+
+.rg-column-list {
+  max-height: 300px;
+}
+
+.rg-column-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rg-column-item .rg-value-option {
+  flex: 1;
+  min-width: 0;
+}
+
+.rg-setting-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.rg-setting-row select {
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.rg-view-apply {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 550;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rg-view-apply:hover {
+  background: var(--row-hover);
+}
+
+.rg-view-form {
+  display: flex;
+  gap: 6px;
+}
+
+.rg-view-form .pg-button {
+  height: 28px;
+}
+
+/* Auto refresh --------------------------------------------------------------- */
+
+.pm-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pm-updated {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A view switch above a grid (Delta Positions). */
+.rg-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.rg-view-switch {
+  align-self: flex-start;
+}
+
+/* Drag a column header to move it, or onto "Group by" to group. */
+.pg-th--draggable {
+  cursor: grab;
+}
+
+.pg-th.is-drop-target {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--accent-soft);
+}
+
+.pg-select.is-drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: 1px;
+}
+
+/* Resize a column by dragging the right edge of its header. */
+.pg-th__resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  z-index: 1;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pg-th__resizer::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 3px;
+  width: 1px;
+  background: var(--border-strong);
+}
+
+.pg-th__resizer:hover::after,
+.pg-th.is-resizing .pg-th__resizer::after {
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 3px;
+  background: var(--accent);
+}
+
+/* The cell that Ctrl+C copies. */
+.pg-td.is-selected {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.pg-cell-link {
+  color: var(--accent);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.pg-cell-link:hover {
+  text-decoration: underline;
+}
+
+.rg-cell-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 208px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(16 24 40 / 18%);
+}
+
+.rg-cell-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rg-cell-menu button:hover,
+.rg-cell-menu button:focus-visible {
+  background: var(--row-hover);
+  outline: none;
+}
+
+.rg-cell-menu kbd {
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 12px;
+}
+
+/* Row highlight rules ------------------------------------------------------ */
+
+:root {
+  --hl-amber: #c98a10;
+}
+
+.pg-row.rg-hl--red > .pg-td {
+  background: color-mix(in srgb, var(--alert) 13%, var(--surface));
+}
+
+.pg-row.rg-hl--amber > .pg-td {
+  background: color-mix(in srgb, var(--hl-amber) 16%, var(--surface));
+}
+
+.pg-row.rg-hl--green > .pg-td {
+  background: color-mix(in srgb, var(--ok) 13%, var(--surface));
+}
+
+.pg-row.rg-hl:hover > .pg-td {
+  filter: brightness(0.97);
+}
+
+.rg-swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0 6px 0 4px;
+  border-radius: 3px;
+}
+
+.rg-swatch--red {
+  background: var(--alert);
+}
+
+.rg-swatch--amber {
+  background: var(--hl-amber);
+}
+
+.rg-swatch--green {
+  background: var(--ok);
+}
+
+.rg-rule-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rg-rule-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.rg-rule-form select,
+.rg-rule-form input {
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.rg-rule-form .pg-button {
+  grid-column: 1 / -1;
+  height: 28px;
+}
+
+.rg-export-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.rg-export-actions .pg-button {
+  flex: 1;
+  height: 28px;
+}
+
+/* Summary strip above the toolbar ------------------------------------------- */
+
+.rg-summary {
+  display: flex;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.rg-summary > div {
+  flex: 1;
+  min-width: 132px;
+  padding: 7px 14px 8px;
+  border-left: 1px solid var(--border);
+}
+
+.rg-summary > div:first-child {
+  border-left: 0;
+}
+
+.rg-summary dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.rg-summary dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rg-summary span {
+  display: block;
+  max-width: 220px;
+  color: var(--text-faint);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rg-summary .is-positive dd {
+  color: var(--ok);
+}
+
+.rg-summary .is-negative dd {
+  color: var(--negative);
+}
+
+/* Compact rows (the switch is in the top bar) ------------------------------- */
+
+:root[data-density='compact'] .pg-td,
+:root[data-density='compact'] .rg-total {
+  height: 23px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+:root[data-density='compact'] .pg-td--expander {
+  padding: 0;
+}
+
+:root[data-density='compact'] .pg-expand {
+  width: 18px;
+  height: 18px;
+}
+
+.app-nav__tools {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.app-nav__tools .app-nav__theme {
+  margin-left: 0;
+}
+
+/* Column filter in the header (funnel), as in the desktop grid --------------- */
+
+.pg-th--filterable .pg-th__button {
+  padding-right: 26px;
+}
+
+.pg-th__filter {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: -10px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pg-th:hover .pg-th__filter,
+.pg-th__filter:focus-visible,
+.pg-th__filter[aria-expanded='true'],
+.pg-th__filter.is-active {
+  opacity: 1;
+}
+
+.pg-th__filter:hover,
+.pg-th__filter[aria-expanded='true'] {
+  background: var(--border);
+  color: var(--text);
+}
+
+.pg-th__filter.is-active {
+  color: var(--accent);
+}
+
+.rg-tabs {
+  display: flex;
+  gap: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.rg-tabs button {
+  padding: 2px 0 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.rg-tabs button:hover {
+  color: var(--text);
+}
+
+.rg-tabs button.is-selected {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.rg-header-filter .rg-value-list {
+  max-height: 232px;
+}
+
+/* Group bar: drop a column header here (as in the desktop grid) -------------- */
+
+.rg-groupbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 30px;
+  padding: 3px 12px;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
+}
+
+.rg-groupbar.is-drop-target {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.rg-groupbar__hint {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.rg-groupbar__sep {
+  color: var(--text-faint);
+  font-size: 15px;
+}
+
+.rg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.rg-chip button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.rg-chip button:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.rg-groupbar__add {
+  height: 22px;
+  max-width: 120px;
+  font-size: 10.5px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.rg-groupbar .pg-link-button {
+  margin-left: auto;
+}
+
+/* With nothing grouped the bar takes no room: it only appears, laid over the
+   toolbar, while a column header is being dragged. */
+.rg-groupbar-anchor {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: 6;
+}
+
+.rg-groupbar--floating {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: 44px;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  background: var(--surface);
+}
+
+.rg-groupbar--floating .rg-groupbar__hint {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rg-groupbar--floating .rg-groupbar__add {
+  display: none;
+}

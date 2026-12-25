@@ -1,182 +1,165 @@
 import { describe, expect, it } from 'vitest';
 import { fetchMockPositions, generateMockPositionRecords } from '../../services/mockPositionApi';
 import type { ApiRecord } from '../../types/position.types';
-import { sumDecimal } from '../positionCalculations';
+import { calculateViolationFlag, futuresEquivalent, sumDecimal } from '../positionCalculations';
 import { getRecordIdentity, processPositionData } from '../positionDataProcessor';
 
-let tradeCounter = 0;
+let sequence = 0;
 
-/** One trade row. Position-level fields default to a single dealer + script snapshot. */
-function trade(overrides: Partial<ApiRecord> = {}): ApiRecord {
-  tradeCounter += 1;
+const SAIL_FUT = { Symbol: 'SAIL', SCRIPT: 'SAIL 29Dec2026 FUTURES', SPAN_DELTA: 1, LTP: 154.7, SPOT: 154.46 };
+const SAIL_CE = { Symbol: 'SAIL', SCRIPT: 'SAIL 29Dec2026 160 CE', SPAN_DELTA: 0.4, LTP: 2.35, SPOT: 154.46 };
+const AMBUJA_FUT = { Symbol: 'AMBUJACEM', SCRIPT: 'AMBUJACEM 29Dec2026 FUTURES', SPAN_DELTA: 1, LTP: 327.4, SPOT: 326.95 };
+const PRO = { ClientID: '90372', NAME: 'PRO', BranchId: 'PRO' };
+const M001 = { ClientID: 'M001', NAME: 'M001', BranchId: 'CLIENT' };
+
+function record(overrides: Partial<ApiRecord>): ApiRecord {
+  sequence += 1;
   return {
-    ClientID: 'MUM10001',
-    Symbol: 'NIFTY',
-    NAME: 'Rajesh Shah',
-    DEALERID: 'DLR-MUM-01',
-    SCRIPT: 'NIFTY26DECFUT',
-    Zone: 'West',
-    BranchId: 'MUM001',
-    FAMILY: 'FAM-SHAH',
-    Product: 'INDEX',
-    FutEqBasePosition: 150,
-    FutEqEODPosition: 300,
-    IntradayBuyQty: 75,
+    RecordId: `R${sequence}`,
+    RecordSource: 'TRADE',
+    ...PRO,
+    ...SAIL_FUT,
+    DEALERID: null,
+    Zone: '',
+    Product: '',
+    BaseQty: 0,
+    IntradayBuyQty: 0,
     IntradaySellQty: 0,
-    BASE_POS: 150,
-    CF_POSN: 300,
-    LTP: 26173.72,
-    SPOT: 26142.35,
-    SPAN_DELTA: 1,
-    NewQty: 75,
-    NewCurrentFutEqOI: 300,
-    ViolationFlag: false,
-    ViolationQty: 0,
-    PENALTY: 0,
-    TradeDate: '2026-12-24',
-    Exchange: 'NSE',
-    Segment: 'NFO',
-    OrderId: `ORD${tradeCounter}`,
-    TradeId: `TRD${tradeCounter}`,
-    TradePrice: 26170,
-    TradeQty: 75,
+    PositionQty: 0,
     ...overrides,
   };
 }
 
+/** Base position: belongs to the client, no dealer. */
+const base = (qty: number, overrides: Partial<ApiRecord> = {}) =>
+  record({ RecordSource: 'BASE', BaseQty: qty, ...overrides });
+/** Opening position carried into today. */
+const opening = (qty: number, overrides: Partial<ApiRecord> = {}) =>
+  record({ PositionType: 'BD', PositionQty: qty, ...overrides });
+const buy = (dealer: string, qty: number, overrides: Partial<ApiRecord> = {}) =>
+  record({ DEALERID: dealer, IntradayBuyQty: qty, PositionQty: qty, ...overrides });
+const sell = (dealer: string, qty: number, overrides: Partial<ApiRecord> = {}) =>
+  record({ DEALERID: dealer, IntradaySellQty: qty, PositionQty: -qty, ...overrides });
+
 /**
- * Fixture: 2 clients, 3 client+symbol groups, 4 dealer+script groups, 8 trades.
+ * Fixture (records deliberately interleaved):
  *
- *  MUM10001 / NIFTY
- *    DLR-MUM-01 / NIFTY26DECFUT      2 trades  FutEq base 150  eod 300
- *    DLR-MUM-02 / NIFTY26DEC26250CE  3 trades  FutEq base -40  eod 110
- *  MUM10001 / RELIANCE
- *    DLR-MUM-01 / RELIANCE26DECFUT   1 trade   FutEq base 500  eod 0
- *  JAI20002 / NIFTY
- *    DLR-JAI-01 / NIFTY26DECFUT      2 trades  FutEq base -75  eod -225  (violation)
+ *  90372 / SAIL          base  +47,000 fut, +9,400 of the 160 CE (delta 0.4)
+ *    (client)  FUTURES   base 47,000, opening 47,000
+ *    JVSS02    FUTURES   buy 9,400, buy 4,700, sell 4,700      → net +9,400
+ *    JVGC04    FUTURES   sell 4,700                            → net −4,700
+ *    (client)  160 CE    base 9,400, opening 9,400
+ *    JVSS02    160 CE    buy 4,700                             → net +4,700
+ *      FutEq base = 47,000 + 9,400×0.4          = 50,760
+ *      FutEq EOD  = 47,000 + 9,400 − 4,700 + (9,400 + 4,700)×0.4 = 57,340  → violation 6,580
+ *
+ *  90372 / AMBUJACEM     base 6,000, opening 6,000, JVSS02 sells 2,100 → EOD 3,900, reduced, clean
+ *  M001  / SAIL          base 14,100, nothing today              → EOD 0, clean
  */
 function fixture(): ApiRecord[] {
-  const option = {
-    DEALERID: 'DLR-MUM-02',
-    SCRIPT: 'NIFTY26DEC26250CE',
-    BASE_POS: -75,
-    CF_POSN: 225,
-    LTP: 212.4,
-    SPAN_DELTA: 0.49,
-    FutEqBasePosition: -40,
-    FutEqEODPosition: 110,
-    NewCurrentFutEqOI: 110,
-  };
-  const reliance = {
-    Symbol: 'RELIANCE',
-    SCRIPT: 'RELIANCE26DECFUT',
-    Product: 'STOCK',
-    BASE_POS: 500,
-    CF_POSN: 0,
-    LTP: 1544.65,
-    SPOT: 1542.8,
-    FutEqBasePosition: 500,
-    FutEqEODPosition: 0,
-    NewCurrentFutEqOI: 0,
-  };
-  const jaipur = {
-    ClientID: 'JAI20002',
-    NAME: 'Sunita Rathore',
-    DEALERID: 'DLR-JAI-01',
-    Zone: 'North',
-    BranchId: 'JAI001',
-    FAMILY: 'FAM-RATHORE',
-    BASE_POS: -75,
-    CF_POSN: -225,
-    FutEqBasePosition: -75,
-    FutEqEODPosition: -225,
-    NewCurrentFutEqOI: 225,
-    ViolationFlag: true,
-    ViolationQty: 150,
-    PENALTY: 1960.68,
-  };
   return [
-    trade({ IntradayBuyQty: 75, IntradaySellQty: 0, NewQty: 75 }),
-    trade({ ...option, IntradayBuyQty: 150, IntradaySellQty: 0, NewQty: 150 }),
-    trade({ ...jaipur, IntradayBuyQty: 0, IntradaySellQty: 75, NewQty: -75 }),
-    trade({ IntradayBuyQty: 75, IntradaySellQty: 0, NewQty: 75 }),
-    trade({ ...reliance, IntradayBuyQty: 0, IntradaySellQty: 500, NewQty: -500 }),
-    trade({ ...option, IntradayBuyQty: 225, IntradaySellQty: 0, NewQty: 225 }),
-    trade({ ...jaipur, IntradayBuyQty: 0, IntradaySellQty: 75, NewQty: -75 }),
-    trade({ ...option, IntradayBuyQty: 0, IntradaySellQty: 75, NewQty: -75 }),
+    base(47000),
+    buy('JVSS02', 9400),
+    base(14100, M001),
+    opening(47000),
+    base(6000, AMBUJA_FUT),
+    base(9400, SAIL_CE),
+    buy('JVSS02', 4700),
+    sell('JVGC04', 4700),
+    opening(9400, SAIL_CE),
+    opening(6000, AMBUJA_FUT),
+    sell('JVSS02', 4700),
+    buy('JVSS02', 4700, SAIL_CE),
+    sell('JVSS02', 2100, AMBUJA_FUT),
   ];
 }
 
 describe('Level 1 grouping', () => {
-  it('groups interleaved raw records by client + symbol, in first-seen order', () => {
+  it('groups interleaved raw records by client + scrip, in first-seen order', () => {
     const { rows, stats } = processPositionData(fixture());
-    expect(rows.map((r) => r.id)).toEqual(['MUM10001|NIFTY', 'JAI20002|NIFTY', 'MUM10001|RELIANCE']);
-    expect(stats).toMatchObject({ receivedRecordCount: 8, uniqueRecordCount: 8, mainRowCount: 3, detailRowCount: 4 });
+    expect(rows.map((r) => r.id)).toEqual(['90372|SAIL', 'M001|SAIL', '90372|AMBUJACEM']);
+    expect(stats).toMatchObject({ receivedRecordCount: 13, uniqueRecordCount: 13, mainRowCount: 3, detailRowCount: 8 });
   });
 
   it('carries the client attributes onto the row', () => {
-    const row = processPositionData(fixture()).rows[1];
-    expect(row).toMatchObject({
-      ClientID: 'JAI20002',
-      Symbol: 'NIFTY',
-      NAME: 'Sunita Rathore',
-      Zone: 'North',
-      BranchId: 'JAI001',
-      FAMILY: 'FAM-RATHORE',
-      Product: 'INDEX',
+    expect(processPositionData(fixture()).rows[1]).toMatchObject({
+      ClientID: 'M001',
+      Symbol: 'SAIL',
+      NAME: 'M001',
+      BranchId: 'CLIENT',
+      Zone: '',
+      Product: '',
+      FAMILY: '',
     });
   });
 
-  it('sums FutEq positions over dealer + script rows, not over trades', () => {
-    const [nifty] = processPositionData(fixture()).rows;
-    // 150 + (-40) and 300 + 110 — one value per dealer+script.
-    expect(nifty.FutEqBasePosition).toBe(110);
-    expect(nifty.FutEqEODPosition).toBe(410);
-    // What naive summing of all 5 trade rows would have produced:
-    expect(nifty.FutEqBasePosition).not.toBe(150 * 2 + -40 * 3);
+  it('adds futures-equivalent positions across all contracts and dealers of the scrip', () => {
+    const [sail] = processPositionData(fixture()).rows;
+    expect(sail.FutEqBasePosition).toBe(50760);
+    expect(sail.FutEqEODPosition).toBe(57340);
   });
 
-  it('reads violation quantity and penalty once per group', () => {
-    const jaipur = processPositionData(fixture()).rows[1];
-    expect(jaipur.ViolationFlag).toBe(true);
-    expect(jaipur.ViolationQty).toBe(150); // not 300
-    expect(jaipur.PENALTY).toBe(1960.68); // not 3921.36
+  it('flags an increased position and prices the penalty from the spot', () => {
+    const [sail] = processPositionData(fixture()).rows;
+    expect(sail.ViolationFlag).toBe(true);
+    expect(sail.ViolationQty).toBe(6580); // 57,340 − 50,760
+    expect(sail.PENALTY).toBe(10163.47); // 6,580 × 154.46 × 1%
   });
 
-  it('keeps non-violation rows clean', () => {
-    const [nifty, , reliance] = processPositionData(fixture()).rows;
-    for (const row of [nifty, reliance]) {
-      expect(row).toMatchObject({ ViolationFlag: false, ViolationQty: 0, PENALTY: 0 });
-    }
+  it('leaves reduced and untouched positions clean', () => {
+    const [, m001, ambuja] = processPositionData(fixture()).rows;
+    expect(ambuja).toMatchObject({ FutEqBasePosition: 6000, FutEqEODPosition: 3900, ViolationFlag: false, ViolationQty: 0, PENALTY: 0 });
+    expect(m001).toMatchObject({ FutEqBasePosition: 14100, FutEqEODPosition: 0, ViolationFlag: false, ViolationQty: 0, PENALTY: 0 });
+  });
+
+  it('charges the minimum penalty when the price master has no spot', () => {
+    const { rows } = processPositionData([base(4700, { SPOT: null }), opening(4700, { SPOT: null }), buy('JVSS02', 4700, { SPOT: null })]);
+    expect(rows[0]).toMatchObject({ ViolationFlag: true, ViolationQty: 4700, PENALTY: 5000, SPOT: null });
   });
 });
 
 describe('Level 2 grouping', () => {
-  it('lists exactly the dealer + script rows of its parent', () => {
-    const [nifty, jaipur, reliance] = processPositionData(fixture()).rows;
-    expect(nifty.details.map((d) => [d.DEALERID, d.SCRIPT])).toEqual([
-      ['DLR-MUM-01', 'NIFTY26DECFUT'],
-      ['DLR-MUM-02', 'NIFTY26DEC26250CE'],
+  it('lists one row per dealer + contract, with base positions on the client row', () => {
+    const [sail] = processPositionData(fixture()).rows;
+    expect(sail.details.map((d) => [d.DEALERID, d.SCRIPT])).toEqual([
+      ['', 'SAIL 29Dec2026 FUTURES'],
+      ['JVSS02', 'SAIL 29Dec2026 FUTURES'],
+      ['', 'SAIL 29Dec2026 160 CE'],
+      ['JVGC04', 'SAIL 29Dec2026 FUTURES'],
+      ['JVSS02', 'SAIL 29Dec2026 160 CE'],
     ]);
-    expect(jaipur.details.map((d) => d.DEALERID)).toEqual(['DLR-JAI-01']);
-    expect(reliance.details.map((d) => d.SCRIPT)).toEqual(['RELIANCE26DECFUT']);
   });
 
-  it('adds per-trade quantities and reads position snapshots once', () => {
-    const option = processPositionData(fixture()).rows[0].details[1];
-    expect(option).toMatchObject({
-      IntradayBuyQty: 375, // 150 + 225 + 0
-      IntradaySellQty: 75, // 0 + 0 + 75
-      NewQty: 300, // 150 + 225 - 75
-      BASE_POS: -75, // repeated on 3 trades, read once
-      CF_POSN: 225,
-      LTP: 212.4,
-      SPOT: 26142.35,
-      SPAN_DELTA: 0.49,
-      FutEqBasePosition: -40,
-      FutEqEODPosition: 110,
-      NewCurrentFutEqOI: 110,
+  it('adds per-record quantities and reads contract attributes once', () => {
+    const [sail] = processPositionData(fixture()).rows;
+    expect(sail.details[1]).toMatchObject({
+      DEALERID: 'JVSS02',
+      IntradayBuyQty: 14100, // 9,400 + 4,700
+      IntradaySellQty: 4700,
+      NewQty: 9400, // buy − sell
+      BASE_POS: 0,
+      CF_POSN: 9400,
+      LTP: 154.7, // repeated on 3 trades, read once
+      SPOT: 154.46,
+      SPAN_DELTA: 1,
+      FutEqBasePosition: 0,
+      FutEqEODPosition: 9400,
+      NewCurrentFutEqOI: null,
     });
+    expect(sail.details[0]).toMatchObject({ DEALERID: '', BASE_POS: 47000, CF_POSN: 47000, IntradayBuyQty: 0 });
+  });
+
+  it('applies the SPAN delta to option contracts', () => {
+    const [sail] = processPositionData(fixture()).rows;
+    expect(sail.details[2]).toMatchObject({ BASE_POS: 9400, SPAN_DELTA: 0.4, FutEqBasePosition: 3760, FutEqEODPosition: 3760 });
+    expect(sail.details[4]).toMatchObject({ CF_POSN: 4700, FutEqEODPosition: 1880 });
+  });
+
+  it('Level 1 equals the sum of its Level 2 rows — nothing counted twice', () => {
+    for (const row of processPositionData(fixture()).rows) {
+      expect(row.FutEqBasePosition).toBe(sumDecimal(row.details.map((d) => d.FutEqBasePosition)));
+      expect(row.FutEqEODPosition).toBe(sumDecimal(row.details.map((d) => d.FutEqEODPosition)));
+    }
   });
 
   it('builds deterministic, unique ids that embed the parent id', () => {
@@ -189,18 +172,22 @@ describe('Level 2 grouping', () => {
       for (const detail of row.details) expect(detail.id.startsWith(`${row.id}|`)).toBe(true);
     }
   });
+
+  it('defaults a missing SPAN delta to 1, as the feed does', () => {
+    const { rows } = processPositionData([base(4700, { SPAN_DELTA: undefined } as unknown as Partial<ApiRecord>)]);
+    expect(rows[0].details[0]).toMatchObject({ SPAN_DELTA: 1, FutEqBasePosition: 4700 });
+  });
 });
 
 describe('Level 3 raw records', () => {
   it('hands back the original objects, untouched and by reference', () => {
     const input = fixture();
     const snapshot = JSON.stringify(input);
-    const { rows } = processPositionData(input);
-    const option = rows[0].details[1];
-    expect(option.rawRecords).toHaveLength(3);
-    expect(option.rawRecords[0]).toBe(input[1]);
-    expect(option.rawRecords[1]).toBe(input[5]);
-    expect(option.rawRecords[2]).toBe(input[7]);
+    const jvss02Futures = processPositionData(input).rows[0].details[1];
+    expect(jvss02Futures.rawRecords).toHaveLength(3);
+    expect(jvss02Futures.rawRecords[0]).toBe(input[1]);
+    expect(jvss02Futures.rawRecords[1]).toBe(input[6]);
+    expect(jvss02Futures.rawRecords[2]).toBe(input[10]);
     expect(JSON.stringify(input)).toBe(snapshot);
   });
 
@@ -212,53 +199,48 @@ describe('Level 3 raw records', () => {
     expect(new Set(placed).size).toBe(input.length);
     for (const row of rows) {
       for (const detail of row.details) {
-        for (const record of detail.rawRecords) {
-          expect([record.ClientID, record.Symbol]).toEqual([row.ClientID, row.Symbol]);
-          expect([record.DEALERID, record.SCRIPT]).toEqual([detail.DEALERID, detail.SCRIPT]);
+        for (const raw of detail.rawRecords) {
+          expect([raw.ClientID, raw.Symbol]).toEqual([row.ClientID, row.Symbol]);
+          expect([raw.DEALERID ?? '', raw.SCRIPT]).toEqual([detail.DEALERID, detail.SCRIPT]);
         }
       }
     }
   });
 
-  it('keeps unknown extra fields on the records', () => {
-    const { rows } = processPositionData([trade({ Remarks: 'Algo slice', StrikePrice: null })]);
-    expect(rows[0].details[0].rawRecords[0]).toMatchObject({ Remarks: 'Algo slice', StrikePrice: null });
+  it('keeps source-specific extra fields on the records', () => {
+    const { rows } = processPositionData([base(4700, { BaseDate: '2026-12-21', ClearingMemberCode: 'M70117' })]);
+    expect(rows[0].details[0].rawRecords[0]).toMatchObject({ BaseDate: '2026-12-21', ClearingMemberCode: 'M70117' });
   });
 });
 
 describe('duplicates and bad input', () => {
   it('drops a record delivered twice so it is not counted twice', () => {
     const input = fixture();
-    const withDuplicate = [...input, { ...input[1] }];
     const clean = processPositionData(input);
-    const result = processPositionData(withDuplicate);
-    expect(result.stats).toMatchObject({ receivedRecordCount: 9, uniqueRecordCount: 8, duplicatesDropped: 1 });
-    expect(result.rows[0].details[1].IntradayBuyQty).toBe(clean.rows[0].details[1].IntradayBuyQty);
+    const result = processPositionData([...input, { ...input[1] }]);
+    expect(result.stats).toMatchObject({ receivedRecordCount: 14, uniqueRecordCount: 13, duplicatesDropped: 1 });
+    expect(result.rows[0].FutEqEODPosition).toBe(clean.rows[0].FutEqEODPosition);
     expect(result.rows[0].details[1].rawRecords).toHaveLength(3);
   });
 
-  it('identifies records by trade identity, or by content when there is no TradeId', () => {
-    const a = trade({ TradeId: 'T1' });
-    expect(getRecordIdentity({ ...a, TradePrice: 1 })).toBe(getRecordIdentity(a));
-    expect(getRecordIdentity({ ...a, Exchange: 'MCX' })).not.toBe(getRecordIdentity(a));
-    const noId = trade({ TradeId: '' });
+  it('identifies records by RecordId, or by content when there is none', () => {
+    const a = record({ RecordId: 'T1' });
+    expect(getRecordIdentity({ ...a, TradeQty: 1 })).toBe(getRecordIdentity(a));
+    expect(getRecordIdentity({ ...a, RecordId: 'T2' })).not.toBe(getRecordIdentity(a));
+    const noId = record({ RecordId: '' });
     expect(getRecordIdentity({ ...noId })).toBe(getRecordIdentity(noId));
-    expect(getRecordIdentity({ ...noId, TradeQty: 150 })).not.toBe(getRecordIdentity(noId));
+    expect(getRecordIdentity({ ...noId, PositionQty: 150 })).not.toBe(getRecordIdentity(noId));
   });
 
   it('treats null and missing numbers as zero without throwing', () => {
-    const broken = trade({ IntradayBuyQty: null, LTP: undefined, ViolationQty: null } as unknown as Partial<ApiRecord>);
-    delete (broken as Record<string, unknown>).BASE_POS;
-    const { rows } = processPositionData([broken, trade({ IntradayBuyQty: 150 })]);
-    const detail = rows[0].details[0];
-    expect(detail.IntradayBuyQty).toBe(150);
-    expect(detail.BASE_POS).toBe(150); // taken from the record that has it
-    expect(detail.LTP).toBe(26173.72);
-    expect(rows[0].ViolationQty).toBe(0);
+    const broken = buy('JVSS02', 4700, { IntradaySellQty: null, LTP: undefined } as unknown as Partial<ApiRecord>);
+    delete (broken as Record<string, unknown>).BaseQty;
+    const { rows } = processPositionData([broken, buy('JVSS02', 4700)]);
+    expect(rows[0].details[0]).toMatchObject({ IntradayBuyQty: 9400, IntradaySellQty: 0, BASE_POS: 0, LTP: 154.7 });
   });
 
   it('returns an empty result for empty, null or non-array responses', () => {
-    for (const input of [[], null, undefined, { data: [] } as unknown as ApiRecord[]]) {
+    for (const input of [[], null, undefined, { records: [] } as unknown as ApiRecord[]]) {
       const result = processPositionData(input);
       expect(result.rows).toEqual([]);
       expect(result.stats.mainRowCount).toBe(0);
@@ -266,18 +248,41 @@ describe('duplicates and bad input', () => {
   });
 
   it('skips entries that are not objects', () => {
-    const result = processPositionData([null, 'x', trade()] as unknown as ApiRecord[]);
+    const result = processPositionData([null, 'x', base(4700)] as unknown as ApiRecord[]);
     expect(result.stats).toMatchObject({ invalidRecordsSkipped: 2, uniqueRecordCount: 1, mainRowCount: 1 });
   });
 
-  it('warns when a snapshot field disagrees inside a group', () => {
-    const { rows, warnings } = processPositionData([trade({ BASE_POS: 150 }), trade({ BASE_POS: 225 })]);
-    expect(rows[0].details[0].BASE_POS).toBe(150);
-    expect(warnings).toEqual([expect.objectContaining({ level: 'detail', field: 'BASE_POS' })]);
+  it('warns when a contract attribute disagrees inside a group', () => {
+    const { rows, warnings } = processPositionData([buy('JVSS02', 4700, { SPAN_DELTA: 0.4 }), buy('JVSS02', 4700, { SPAN_DELTA: 0.5 })]);
+    expect(rows[0].details[0].SPAN_DELTA).toBe(0.4);
+    expect(warnings).toContainEqual(expect.objectContaining({ level: 'detail', field: 'SPAN_DELTA' }));
   });
 });
 
-describe('mock API dataset', () => {
+describe('real sample: the five positions of final_Output.xlsx', () => {
+  // The base positions supplied in MWPLBASEPOS02, as the live API returns them.
+  const live = [
+    base(6000, AMBUJA_FUT),
+    base(558000, { Symbol: 'MANAPPURAM', SCRIPT: 'MANAPPURAM 29Dec2026 FUTURES', LTP: null, SPOT: null }),
+    base(5367400, { LTP: null, SPOT: null }),
+    base(120000, { ...M001, ...AMBUJA_FUT }),
+    base(1391200, { ...M001, LTP: null, SPOT: null }),
+  ];
+
+  it('reproduces FutEqBasePosition, FutEqEODPosition, VoilationQty and PENALTY', () => {
+    const { rows } = processPositionData(live);
+    expect(rows.map((r) => [r.ClientID, r.NAME, r.BranchId, r.Symbol, r.FutEqBasePosition, r.FutEqEODPosition, r.ViolationQty, r.PENALTY])).toEqual([
+      ['90372', 'PRO', 'PRO', 'AMBUJACEM', 6000, 0, 0, 0],
+      ['90372', 'PRO', 'PRO', 'MANAPPURAM', 558000, 0, 0, 0],
+      ['90372', 'PRO', 'PRO', 'SAIL', 5367400, 0, 0, 0],
+      ['M001', 'M001', 'CLIENT', 'AMBUJACEM', 120000, 0, 0, 0],
+      ['M001', 'M001', 'CLIENT', 'SAIL', 1391200, 0, 0, 0],
+    ]);
+    expect(rows.every((r) => !r.ViolationFlag)).toBe(true);
+  });
+});
+
+describe('demo dataset', () => {
   const records = generateMockPositionRecords();
   const result = processPositionData(records);
 
@@ -291,16 +296,15 @@ describe('mock API dataset', () => {
   it('is diverse enough to exercise every level', () => {
     const count = (field: string) => new Set(records.map((r) => r[field])).size;
     expect(count('ClientID')).toBeGreaterThanOrEqual(10);
-    expect(count('Symbol')).toBeGreaterThanOrEqual(8);
-    expect(count('DEALERID')).toBeGreaterThanOrEqual(10);
-    expect(count('Zone')).toBe(4);
-    expect(count('Product')).toBe(4);
+    expect(count('Symbol')).toBeGreaterThanOrEqual(5);
+    expect(count('DEALERID')).toBeGreaterThanOrEqual(6);
+    expect(count('RecordSource')).toBe(2);
     expect(result.rows.some((r) => r.ViolationFlag)).toBe(true);
     expect(result.rows.some((r) => !r.ViolationFlag)).toBe(true);
     expect(result.rows.some((r) => r.FutEqEODPosition < 0)).toBe(true);
     expect(result.rows.some((r) => r.FutEqEODPosition > 0)).toBe(true);
-    expect(result.rows.some((r) => r.details.length > 1)).toBe(true);
-    expect(result.rows.some((r) => r.details.some((d) => d.rawRecords.length > 1))).toBe(true);
+    expect(result.rows.some((r) => r.details.length > 2)).toBe(true);
+    expect(result.rows.some((r) => r.details.some((d) => d.rawRecords.length > 2))).toBe(true);
   });
 
   it('contains one duplicate, which is dropped, and no inconsistent groups', () => {
@@ -309,21 +313,20 @@ describe('mock API dataset', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it('reconciles: Level 1 totals equal an independent recomputation from raw records', () => {
+  it('reconciles: Level 1 equals an independent recomputation from the raw records', () => {
     for (const row of result.rows) {
-      const perDealerScript = new Map<string, ApiRecord>();
-      const seenTrades = new Set<string>();
-      for (const record of records) {
-        if (record.ClientID !== row.ClientID || record.Symbol !== row.Symbol) continue;
-        if (seenTrades.has(record.TradeId)) continue;
-        seenTrades.add(record.TradeId);
-        perDealerScript.set(`${record.DEALERID}/${record.SCRIPT}`, record);
-      }
-      const positions = [...perDealerScript.values()];
-      expect(row.FutEqBasePosition).toBe(sumDecimal(positions.map((r) => r.FutEqBasePosition)));
-      expect(row.FutEqEODPosition).toBe(sumDecimal(positions.map((r) => r.FutEqEODPosition)));
-      expect(row.details).toHaveLength(positions.length);
-      expect(sumDecimal(row.details.map((d) => d.rawRecords.length))).toBe(seenTrades.size);
+      const seen = new Set<string>();
+      const mine = records.filter((r) => {
+        if (r.ClientID !== row.ClientID || r.Symbol !== row.Symbol || seen.has(r.RecordId)) return false;
+        seen.add(r.RecordId);
+        return true;
+      });
+      const baseEq = sumDecimal(mine.map((r) => futuresEquivalent(r.BaseQty, r.SPAN_DELTA)));
+      const eodEq = sumDecimal(mine.map((r) => futuresEquivalent(r.PositionQty, r.SPAN_DELTA)));
+      expect(row.FutEqBasePosition).toBeCloseTo(baseEq, 2);
+      expect(row.FutEqEODPosition).toBeCloseTo(eodEq, 2);
+      expect(row.ViolationFlag).toBe(calculateViolationFlag(row.FutEqBasePosition, row.FutEqEODPosition));
+      expect(sumDecimal(row.details.map((d) => d.rawRecords.length))).toBe(mine.length);
     }
   });
 });

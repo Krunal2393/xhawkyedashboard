@@ -1,8 +1,8 @@
 /**
  * Turns the single flat API response into the three-level hierarchy:
  *
- *   ApiRecord[]  →  MainGridRow (client + symbol)
- *                     └─ DetailGridRow (dealer + script)
+ *   ApiRecord[]  →  MainGridRow (client + scrip)
+ *                     └─ DetailGridRow (dealer + contract)
  *                          └─ rawRecords (untouched API objects)
  *
  * No UI code lives here. The function is pure and runs once per API response.
@@ -15,11 +15,11 @@ import type {
   ProcessedPositionData,
 } from '../types/position.types';
 import {
-  anyFlagged,
   calculatePenalty,
   calculateViolationFlag,
   calculateViolationQty,
-  numberOrZero,
+  futuresEquivalent,
+  netIntradayQty,
   resolveSnapshot,
   sumDecimal,
   toFiniteNumber,
@@ -27,47 +27,47 @@ import {
 
 /* ------------------------------ Grouping keys ----------------------------- */
 
-/** Level 1 grouping. Change here if the business key differs. */
+/** Level 1 grouping: the MWPL ban applies per client per underlying scrip. */
 export const MAIN_GROUP_KEYS = ['ClientID', 'Symbol'] as const;
 
-/** Level 2 grouping, applied inside each Level 1 group. */
+/**
+ * Level 2 grouping, applied inside each Level 1 group. Base positions have no
+ * dealer, so each contract gets one "client" row plus one row per dealer who
+ * traded it.
+ */
 export const DETAIL_GROUP_KEYS = ['DEALERID', 'SCRIPT'] as const;
-
-/** Fields that identify one physical record; used to drop exact repeats. */
-export const RECORD_IDENTITY_KEYS = ['Exchange', 'Segment', 'TradeDate', 'TradeId'] as const;
 
 /* ---------------------------- Aggregation rules --------------------------- */
 
 /**
  * How each Level 2 column is derived from the raw records of one
- * dealer + script group.
+ * dealer + contract group.
  *
- *  - 'sum'      the field is a per-record amount; add the records up.
- *  - 'snapshot' the field describes the whole group and is repeated on every
- *               record; read it once. Summing it would multiply the position
- *               by the number of trades.
+ *  - 'sum'      per-record amount; add the records up.
+ *  - 'snapshot' describes the contract and is repeated on every record; read
+ *               it once. Summing it would multiply it by the record count.
+ *  - 'formula'  computed from other Level 2 values (see positionCalculations).
  */
 export const DETAIL_AGGREGATION = {
   IntradayBuyQty: 'sum',
   IntradaySellQty: 'sum',
-  NewQty: 'sum',
-  BASE_POS: 'snapshot',
-  CF_POSN: 'snapshot',
+  BASE_POS: 'sum', // Σ BaseQty
+  CF_POSN: 'sum', // Σ PositionQty
   LTP: 'snapshot',
   SPOT: 'snapshot',
   SPAN_DELTA: 'snapshot',
-  FutEqBasePosition: 'snapshot',
-  FutEqEODPosition: 'snapshot',
-  NewCurrentFutEqOI: 'snapshot',
-} as const satisfies Record<string, 'sum' | 'snapshot'>;
+  FutEqBasePosition: 'formula', // BASE_POS × SPAN_DELTA
+  FutEqEODPosition: 'formula', // CF_POSN × SPAN_DELTA
+  NewQty: 'formula', // IntradayBuyQty − IntradaySellQty
+  NewCurrentFutEqOI: 'none', // no source column yet
+} as const;
 
 /**
- * How each Level 1 column is derived for one client + symbol group.
+ * How each Level 1 column is derived for one client + scrip group.
  *
- *  - 'sumOfDetails' add the already-resolved Level 2 values (one per
- *                   dealer + script), never the raw records.
- *  - 'snapshot'     client / symbol attribute repeated on every record.
- *  - 'rule'         goes through the placeholder in positionCalculations.ts.
+ *  - 'sumOfDetails' add the already-resolved Level 2 values, never the raw records.
+ *  - 'snapshot'     client / scrip attribute repeated on every record.
+ *  - 'rule'         MWPL ban rule from positionCalculations.ts.
  */
 export const MAIN_AGGREGATION = {
   FutEqBasePosition: 'sumOfDetails',
@@ -77,10 +77,11 @@ export const MAIN_AGGREGATION = {
   BranchId: 'snapshot',
   FAMILY: 'snapshot',
   Product: 'snapshot',
+  SPOT: 'snapshot',
   ViolationFlag: 'rule',
   ViolationQty: 'rule',
   PENALTY: 'rule',
-} as const satisfies Record<string, 'sumOfDetails' | 'snapshot' | 'rule'>;
+} as const;
 
 /* --------------------------------- Helpers -------------------------------- */
 
@@ -91,7 +92,7 @@ function keyPart(value: unknown): string {
   return String(value).split(KEY_SEPARATOR).join('%7C');
 }
 
-/** Deterministic id from the grouping fields, e.g. "MUM10234|NIFTY". */
+/** Deterministic id from the grouping fields, e.g. "90372|SAIL". */
 export function buildGroupId(record: ApiRecord, keys: readonly string[]): string {
   return keys.map((key) => keyPart(record[key])).join(KEY_SEPARATOR);
 }
@@ -105,14 +106,12 @@ function stableStringify(record: ApiRecord): string {
 }
 
 /**
- * Identity of a record for de-duplication. Uses the trade identity when the
- * record has a TradeId, otherwise the full content of the record.
+ * Identity of a record for de-duplication: the source row id when the API
+ * supplies one, otherwise the full content of the record.
  */
 export function getRecordIdentity(record: ApiRecord): string {
-  const tradeId = record.TradeId;
-  if (tradeId !== null && tradeId !== undefined && tradeId !== '') {
-    return `T:${buildGroupId(record, RECORD_IDENTITY_KEYS)}`;
-  }
+  const recordId = record.RecordId;
+  if (recordId !== null && recordId !== undefined && recordId !== '') return `I:${String(recordId)}`;
   return `C:${stableStringify(record)}`;
 }
 
@@ -161,24 +160,30 @@ function sumField(records: readonly ApiRecord[], field: string): number {
 function buildDetailRow(bucket: DetailBucket, warnings: DataQualityWarning[]): DetailGridRow {
   const { id, records } = bucket;
   const first = records[0];
-  const snap = (field: keyof typeof DETAIL_AGGREGATION) =>
-    numberOrZero(readSnapshot(records, field, 'detail', id, warnings));
+  const snap = (field: string) => readSnapshot(records, field, 'detail', id, warnings);
+
+  const IntradayBuyQty = sumField(records, 'IntradayBuyQty');
+  const IntradaySellQty = sumField(records, 'IntradaySellQty');
+  const BASE_POS = sumField(records, 'BaseQty');
+  const CF_POSN = sumField(records, 'PositionQty');
+  // The feed defaults a missing delta to 1; do the same if a record arrives without one.
+  const SPAN_DELTA = toFiniteNumber(snap('SPAN_DELTA')) ?? 1;
 
   return {
     id,
     DEALERID: text(first.DEALERID),
     SCRIPT: text(first.SCRIPT),
-    IntradayBuyQty: sumField(records, 'IntradayBuyQty'),
-    IntradaySellQty: sumField(records, 'IntradaySellQty'),
-    BASE_POS: snap('BASE_POS'),
-    CF_POSN: snap('CF_POSN'),
-    LTP: snap('LTP'),
-    SPOT: snap('SPOT'),
-    SPAN_DELTA: snap('SPAN_DELTA'),
-    FutEqBasePosition: snap('FutEqBasePosition'),
-    FutEqEODPosition: snap('FutEqEODPosition'),
-    NewQty: sumField(records, 'NewQty'),
-    NewCurrentFutEqOI: snap('NewCurrentFutEqOI'),
+    IntradayBuyQty,
+    IntradaySellQty,
+    BASE_POS,
+    CF_POSN,
+    LTP: toFiniteNumber(snap('LTP')),
+    SPOT: toFiniteNumber(snap('SPOT')),
+    SPAN_DELTA,
+    FutEqBasePosition: futuresEquivalent(BASE_POS, SPAN_DELTA),
+    FutEqEODPosition: futuresEquivalent(CF_POSN, SPAN_DELTA),
+    NewQty: netIntradayQty(IntradayBuyQty, IntradaySellQty),
+    NewCurrentFutEqOI: null,
     rawRecords: records,
   };
 }
@@ -196,14 +201,10 @@ function buildMainRow(bucket: MainBucket, warnings: DataQualityWarning[]): MainG
 
   const FutEqBasePosition = sumDecimal(details.map((d) => d.FutEqBasePosition));
   const FutEqEODPosition = sumDecimal(details.map((d) => d.FutEqEODPosition));
+  const SPOT = toFiniteNumber(snap('SPOT'));
 
-  const ruleInput = {
-    futEqBasePosition: FutEqBasePosition,
-    futEqEODPosition: FutEqEODPosition,
-    apiViolationFlag: anyFlagged(records.map((r) => r.ViolationFlag)),
-    apiViolationQty: toFiniteNumber(snap('ViolationQty')),
-    apiPenalty: toFiniteNumber(snap('PENALTY')),
-  };
+  const ViolationFlag = calculateViolationFlag(FutEqBasePosition, FutEqEODPosition);
+  const ViolationQty = calculateViolationQty(FutEqBasePosition, FutEqEODPosition);
 
   return {
     id,
@@ -214,11 +215,12 @@ function buildMainRow(bucket: MainBucket, warnings: DataQualityWarning[]): MainG
     Zone: text(snap('Zone')),
     FutEqEODPosition,
     BranchId: text(snap('BranchId')),
-    ViolationFlag: calculateViolationFlag(ruleInput),
+    ViolationFlag,
     FAMILY: text(snap('FAMILY')),
-    ViolationQty: calculateViolationQty(ruleInput),
+    ViolationQty,
     Product: text(snap('Product')),
-    PENALTY: calculatePenalty(ruleInput),
+    PENALTY: calculatePenalty(ViolationFlag, ViolationQty, SPOT),
+    SPOT,
     details,
   };
 }

@@ -99,46 +99,79 @@ export function resolveSnapshot(values: Iterable<unknown>): SnapshotResult {
   return { value: first, consistent };
 }
 
-/** True when at least one record of the group is flagged by the API. */
-export function anyFlagged(values: Iterable<unknown>): boolean {
-  for (const value of values) if (value === true) return true;
-  return false;
+/**
+ * Formula: a × b, exact to `scale` decimal places (rounded half away from zero).
+ * Uses BigInt for the intermediate product so large quantities cannot overflow.
+ */
+export function multiplyDecimal(a: unknown, b: unknown, scale = DEFAULT_DECIMAL_SCALE): number {
+  const product = BigInt(toScaledInteger(a, scale)) * BigInt(toScaledInteger(b, scale));
+  const divisor = 10n ** BigInt(scale);
+  const negative = product < 0n;
+  const magnitude = negative ? -product : product;
+  const rounded = (magnitude + divisor / 2n) / divisor;
+  return fromScaledInteger(Number(negative ? -rounded : rounded), scale);
+}
+
+/** Formula: futures-equivalent position = quantity × SPAN delta. (Proc_mwplban_rpt: SUM(qty * Delta)) */
+export function futuresEquivalent(quantity: unknown, spanDelta: unknown): number {
+  return multiplyDecimal(quantity, spanDelta);
 }
 
 /* -------------------------------------------------------------------------- */
-/*  BUSINESS-RULE PLACEHOLDERS                                                */
+/*  MWPL BAN RULES                                                            */
 /*                                                                            */
-/*  The formulas for violation status, violation quantity and penalty have    */
-/*  NOT been provided. Until they are, these functions pass through whatever  */
-/*  the API supplied — they do not compute anything.                          */
-/*                                                                            */
-/*  To plug in the real rules: replace the body of each function below. The   */
-/*  input already carries the aggregated Level 1 positions, so no other file  */
-/*  needs to change.                                                          */
+/*  Taken from the stored procedure Proc_mwplban_rpt (VoilationFlag,          */
+/*  VoilationQty and PENALTY expressions). They are applied per client +      */
+/*  scrip on the futures-equivalent base and current positions.               */
 /* -------------------------------------------------------------------------- */
 
-export interface ViolationRuleInput {
-  /** Level 1 aggregated futures-equivalent base position. */
-  futEqBasePosition: number;
-  /** Level 1 aggregated futures-equivalent end-of-day position. */
-  futEqEODPosition: number;
-  /** Values as supplied by the API for this client + symbol. */
-  apiViolationFlag: boolean;
-  apiViolationQty: number | null;
-  apiPenalty: number | null;
+/** Penalty = 1% of the violation value, never below the floor or above the cap. */
+export const PENALTY_RATE = 0.01;
+export const PENALTY_MIN = 5000;
+export const PENALTY_MAX = 100000;
+
+/**
+ * A position in a banned scrip may only be reduced.
+ *
+ *   same direction as base, or flat  → violation only if it is now larger than base
+ *   direction flipped                → always a violation
+ *
+ * SQL: CASE WHEN SIGN(base) = SIGN(eod) OR eod = 0
+ *           THEN CASE WHEN ABS(eod) > ABS(base) THEN 'Y' ELSE 'N' END
+ *           ELSE 'Y' END
+ */
+export function calculateViolationFlag(futEqBasePosition: unknown, futEqEODPosition: unknown): boolean {
+  const base = numberOrZero(futEqBasePosition);
+  const eod = numberOrZero(futEqEODPosition);
+  if (Math.sign(base) === Math.sign(eod) || eod === 0) return Math.abs(eod) > Math.abs(base);
+  return true;
 }
 
-/** PLACEHOLDER — insert the violation-status rule here. Currently: API value. */
-export function calculateViolationFlag(input: ViolationRuleInput): boolean {
-  return input.apiViolationFlag;
+/**
+ *   same direction → the increase over base (0 if it did not increase)
+ *   otherwise      → the whole current position
+ *
+ * SQL: CASE WHEN SIGN(base) = SIGN(eod)
+ *           THEN CASE WHEN ABS(eod) > ABS(base) THEN ABS(eod) - ABS(base) ELSE 0 END
+ *           ELSE ABS(eod) END
+ */
+export function calculateViolationQty(futEqBasePosition: unknown, futEqEODPosition: unknown): number {
+  const base = numberOrZero(futEqBasePosition);
+  const eod = numberOrZero(futEqEODPosition);
+  if (Math.sign(base) === Math.sign(eod)) {
+    return Math.abs(eod) > Math.abs(base) ? subtractDecimal(Math.abs(eod), Math.abs(base)) : 0;
+  }
+  return Math.abs(eod);
 }
 
-/** PLACEHOLDER — insert the violation-quantity formula here. Currently: API value. */
-export function calculateViolationQty(input: ViolationRuleInput): number {
-  return input.apiViolationQty ?? 0;
-}
-
-/** PLACEHOLDER — insert the penalty formula here. Currently: API value. */
-export function calculatePenalty(input: ViolationRuleInput): number {
-  return input.apiPenalty ?? 0;
+/**
+ * SQL: CASE WHEN flag = 'Y' THEN NMAX(NMIN(qty * spot * 0.01, 100000), 5000) ELSE 0 END
+ *
+ * A missing spot counts as 0 (the procedure uses ISNULL(LASTRATE, 0)), which
+ * yields the minimum penalty for a flagged position. Result is in rupees, 2 dp.
+ */
+export function calculatePenalty(violationFlag: boolean, violationQty: unknown, spot: unknown): number {
+  if (!violationFlag) return 0;
+  const value = multiplyDecimal(multiplyDecimal(violationQty, numberOrZero(spot)), PENALTY_RATE);
+  return roundTo(Math.max(Math.min(value, PENALTY_MAX), PENALTY_MIN), 2);
 }

@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
+import { TableSkeleton, TopProgress } from '../components/loaders/TableSkeleton';
 import { MainPositionGrid } from '../components/position-grid/MainPositionGrid';
+import { AutoRefresh } from '../components/report-grid/AutoRefresh';
 import { usePositionData } from '../hooks/usePositionData';
 import { POSITION_API_SOURCE } from '../services/positionApi';
 import type { ProcessedPositionData } from '../types/position.types';
@@ -8,19 +10,24 @@ import { sumDecimal } from '../utils/positionCalculations';
 import './position-monitoring.css';
 
 export function PositionMonitoring() {
-  const { status, errorMessage, data, processingMs, apiCallCount, reload } = usePositionData();
+  const { status, errorMessage, data, processingMs, apiCallCount, isFetching, updatedAt, reload } = usePositionData();
 
   return (
     <div className="pm">
       <header className="pm-header">
         <div>
-          <h1>Position Monitoring</h1>
-          <p>Futures-equivalent positions by client and symbol, with dealer and trade drill-down.</p>
+          <h1>MWPL Ban Monitoring</h1>
+          <p>Futures-equivalent positions in banned scrips by client, with dealer and trade drill-down.</p>
         </div>
-        <button type="button" className="pg-button" onClick={reload} disabled={status === 'loading'}>
-          {status === 'loading' ? 'Loading…' : 'Refresh'}
-        </button>
+        <div className="pm-header__actions">
+          <AutoRefresh onRefresh={reload} busy={isFetching} updatedAt={updatedAt} />
+          <button type="button" className="pg-button" onClick={reload} disabled={isFetching}>
+            {isFetching ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </div>
       </header>
+
+      <TopProgress active={isFetching && status === 'ready'} />
 
       {status === 'loading' && <LoadingState />}
 
@@ -39,7 +46,7 @@ export function PositionMonitoring() {
         <div className="pm-state">
           <span className="pm-state__mark">0</span>
           <h2>No positions to show</h2>
-          <p>The position service returned no records. Refresh once positions have been reported.</p>
+          <p>No client holds or traded a scrip that is currently in the ban period.</p>
           <button type="button" className="pg-button" onClick={reload}>
             Refresh
           </button>
@@ -54,7 +61,7 @@ export function PositionMonitoring() {
           </main>
           <footer className="pm-status">
             <span>
-              Source: {POSITION_API_SOURCE === 'mock' ? 'mock API' : 'live API'} · {apiCallCount}{' '}
+              Source: {POSITION_API_SOURCE === 'mock' ? 'demo data' : 'database'} · {apiCallCount}{' '}
               {apiCallCount === 1 ? 'request' : 'requests'} this session
             </span>
             <span>
@@ -126,11 +133,7 @@ function LoadingState() {
           <div key={index} className="pm-skeleton pm-skeleton--tile" />
         ))}
       </div>
-      <div className="pm-loading__table">
-        {Array.from({ length: 12 }, (_, index) => (
-          <div key={index} className="pm-skeleton pm-skeleton--row" />
-        ))}
-      </div>
+      <TableSkeleton label="Loading positions…" rows={12} summary={false} />
     </div>
   );
 }

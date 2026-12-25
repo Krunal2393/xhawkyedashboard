@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { ApiRecord } from '../../types/position.types';
 
 interface RawRecordsGridProps {
@@ -58,18 +58,17 @@ function RawValue({ record, field }: { record: ApiRecord; field: string }) {
   return <>{String(value)}</>;
 }
 
-/** Level 3 — the untouched API records behind one dealer + script row. */
+/** Rows rendered at a time; a busy contract can have thousands of trades. */
+const RAW_PAGE_SIZE = 200;
+
+/** Level 3 — the untouched API records behind one dealer + contract row. */
 export function RawRecordsGrid({ records }: RawRecordsGridProps) {
   const columns = useMemo(() => deriveColumns(records), [records]);
+  const [visibleCount, setVisibleCount] = useState(RAW_PAGE_SIZE);
+  const visibleRecords = records.length > visibleCount ? records.slice(0, visibleCount) : records;
 
   return (
     <section className="pg-panel pg-panel--raw" aria-label="Raw API records">
-      <header className="pg-panel__header">
-        <span className="pg-panel__title">Raw API records</span>
-        <span className="pg-panel__meta">
-          {records.length} {records.length === 1 ? 'record' : 'records'} · {columns.length} fields · values as received
-        </span>
-      </header>
       <div className="pg-scroll pg-scroll--raw" tabIndex={0} role="region" aria-label="Raw API records table">
         <table className="pg-table pg-table--raw">
           <thead>
@@ -85,7 +84,7 @@ export function RawRecordsGrid({ records }: RawRecordsGridProps) {
             </tr>
           </thead>
           <tbody>
-            {records.map((record, index) => (
+            {visibleRecords.map((record, index) => (
               <tr key={index} className="pg-row">
                 <td className="pg-td pg-td--index">{index + 1}</td>
                 {columns.map((column) => (
@@ -98,6 +97,17 @@ export function RawRecordsGrid({ records }: RawRecordsGridProps) {
           </tbody>
         </table>
       </div>
+      {records.length > visibleCount && (
+        <footer className="pg-panel__footer">
+          Showing {visibleCount} of {records.length} records
+          <button type="button" className="pg-link-button" onClick={() => setVisibleCount((count) => count + RAW_PAGE_SIZE)}>
+            Show {Math.min(RAW_PAGE_SIZE, records.length - visibleCount)} more
+          </button>
+          <button type="button" className="pg-link-button" onClick={() => setVisibleCount(records.length)}>
+            Show all
+          </button>
+        </footer>
+      )}
     </section>
   );
 }

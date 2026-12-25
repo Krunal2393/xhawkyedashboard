@@ -4,11 +4,75 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <script>
+      // Apply the saved theme (or the system one) before the first paint, so the page never flashes.
+      (function () {
+        var saved = null;
+        try { saved = localStorage.getItem('hawkeye-theme'); } catch (e) {}
+        var theme = saved === 'dark' || saved === 'light' ? saved : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.dataset.theme = theme;
+        var density = null;
+        try { density = localStorage.getItem('hawkeye-density'); } catch (e) {}
+        document.documentElement.dataset.density = density === 'compact' ? 'compact' : 'comfortable';
+      })();
+    </script>
+    <style>
+      /* First paint only: replaced as soon as the app mounts into #root. */
+      html, body, #root { height: 100%; margin: 0; }
+      html { background: #f3f4f7; }
+      html[data-theme='dark'] { background: #0d1116; }
+      .splash { height: 100%; display: grid; place-items: center; font-family: system-ui, 'Segoe UI', sans-serif; }
+      .splash__box { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+      /* 3D bar chart: the same rules are in src/components/loaders/loaders.css. */
+      .m3d { --m3d-up: #1c7a52; --m3d-down: #b93327; --m3d-floor: #c5ccd8; }
+      html[data-theme='dark'] .m3d { --m3d-up: #5fcf9a; --m3d-down: #ff8a80; --m3d-floor: #354052; }
+      .m3d { perspective: 520px; width: 150px; height: 92px; display: grid; place-items: end center; padding-bottom: 22px; box-sizing: border-box; }
+      .m3d__stage { position: relative; display: flex; align-items: flex-end; gap: 9px; transform-style: preserve-3d;
+        transform: rotateX(-24deg) rotateY(-38deg); animation: m3d-turn 5s ease-in-out infinite alternate; }
+      .m3d__floor { position: absolute; left: -16px; right: -16px; bottom: -32px; height: 64px; transform: rotateX(90deg);
+        border: 1px solid var(--m3d-floor); border-radius: 4px; opacity: 0.7;
+        background: repeating-linear-gradient(90deg, var(--m3d-floor) 0 1px, transparent 1px 16px),
+          repeating-linear-gradient(0deg, var(--m3d-floor) 0 1px, transparent 1px 16px); }
+      .m3d__bar { position: relative; width: 14px; height: var(--h); transform-style: preserve-3d; transform-origin: bottom;
+        animation: m3d-grow 1.6s ease-in-out infinite; animation-delay: var(--d); --c: var(--m3d-up); }
+      .m3d__bar--down { --c: var(--m3d-down); }
+      .m3d__bar i { position: absolute; inset: 0; background: var(--c); }
+      .m3d__bar i:nth-child(1) { transform: translateZ(7px); }
+      .m3d__bar i:nth-child(2) { transform: rotateY(180deg) translateZ(7px); }
+      .m3d__bar i:nth-child(3) { transform: rotateY(90deg) translateZ(7px); filter: brightness(0.78); }
+      .m3d__bar i:nth-child(4) { transform: rotateY(-90deg) translateZ(7px); filter: brightness(0.78); }
+      .m3d__bar i:nth-child(5) { inset: 0 0 auto 0; height: 14px; transform: translateY(-7px) rotateX(90deg); filter: brightness(1.25); }
+      @keyframes m3d-turn { from { transform: rotateX(-24deg) rotateY(-42deg); } to { transform: rotateX(-24deg) rotateY(42deg); } }
+      @keyframes m3d-grow { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.35); } }
+      @media (prefers-reduced-motion: reduce) { .m3d__stage, .m3d__bar { animation: none; } }
+      .splash__name { font-size: 18px; font-weight: 650; letter-spacing: 0.01em; color: #18202d; }
+      .splash__text { font-size: 13px; color: #5a6577; }
+      html[data-theme='dark'] .splash__name { color: #e2e7ee; }
+      html[data-theme='dark'] .splash__text { color: #96a1b3; }
+    </style>
     <link rel="icon" href="data:," />
-    <title>Position Monitoring</title>
+    <title>Hawkeye</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="splash" role="status" aria-live="polite">
+        <div class="splash__box">
+          <div class="m3d" aria-hidden="true">
+            <div class="m3d__stage">
+              <span class="m3d__floor"></span>
+              <span class="m3d__bar" style="--h: 22px; --d: 0.0s"><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="m3d__bar" style="--h: 34px; --d: 0.14s"><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="m3d__bar m3d__bar--down" style="--h: 20px; --d: 0.28s"><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="m3d__bar" style="--h: 44px; --d: 0.42s"><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="m3d__bar m3d__bar--down" style="--h: 30px; --d: 0.56s"><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="m3d__bar" style="--h: 56px; --d: 0.7s"><i></i><i></i><i></i><i></i><i></i></span>
+            </div>
+          </div>
+          <span class="splash__name">Hawkeye</span>
+          <span class="splash__text">Loading…</span>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

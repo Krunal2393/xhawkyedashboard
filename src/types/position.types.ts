@@ -1,69 +1,68 @@
 /**
- * One raw record exactly as the single position API returns it.
+ * One record of the MWPL ban feed (GET /api/mwpl-ban-report), exactly as the
+ * API returns it. A record is either a base position (RecordSource 'BASE',
+ * from MWPLBASEPOS02) or a trade / position row (RecordSource 'TRADE', from
+ * ClientPositionDaily).
  *
- * The index signature is deliberate: the API can carry fields this app does not
- * know about yet, and the Level 3 grid must show every one of them.
+ * The index signature is deliberate: each source carries its own extra
+ * columns, and the Level 3 grid must show every one of them.
  */
 export interface ApiRecord {
+  /** Unique per source row, e.g. "B32" or "T10457". Used to drop repeats. */
+  RecordId: string;
+  RecordSource: string;
+
   ClientID: string;
   Symbol: string;
   NAME: string;
-  DEALERID: string;
+  /** Dealer who did the trade. null on base positions, which belong to the client. */
+  DEALERID: string | null;
   SCRIPT: string;
   Zone: string;
   BranchId: string;
-  FAMILY: string;
   Product: string;
+  FAMILY?: string | null;
 
-  FutEqBasePosition: number;
-  FutEqEODPosition: number;
+  /** Position when the scrip entered the ban. 0 on trade rows. */
+  BaseQty: number;
   IntradayBuyQty: number;
   IntradaySellQty: number;
-  BASE_POS: number;
-  CF_POSN: number;
-  LTP: number;
-  SPOT: number;
+  /** Contribution to the current position: opening quantity + signed trade quantity. 0 on base rows. */
+  PositionQty: number;
+
+  /** Last rate of the contract. null when the price master has none. */
+  LTP: number | null;
+  /** Last rate of the underlying cash scrip. null when the price master has none. */
+  SPOT: number | null;
   SPAN_DELTA: number;
-  NewQty: number;
-  NewCurrentFutEqOI: number;
-
-  ViolationFlag: boolean;
-  ViolationQty: number;
-  PENALTY: number;
-
-  TradeDate: string;
-  Exchange: string;
-  Segment: string;
-  OrderId: string;
-  TradeId: string;
-  TradePrice: number;
-  TradeQty: number;
 
   [additionalField: string]: unknown;
 }
 
-/** Level 2 — one row per dealer + script inside a Level 1 group. */
+/** Level 2 — one row per dealer + contract inside a Level 1 group. */
 export interface DetailGridRow {
   id: string;
+  /** Empty for the client's own base position (no dealer). */
   DEALERID: string;
   SCRIPT: string;
   IntradayBuyQty: number;
   IntradaySellQty: number;
   BASE_POS: number;
   CF_POSN: number;
-  LTP: number;
-  SPOT: number;
+  LTP: number | null;
+  SPOT: number | null;
   SPAN_DELTA: number;
   FutEqBasePosition: number;
   FutEqEODPosition: number;
   NewQty: number;
-  NewCurrentFutEqOI: number;
+  /** No source column exists for this yet; shown as empty. */
+  NewCurrentFutEqOI: number | null;
 
   /** Level 3 — the untouched API objects (same references, never copied). */
   rawRecords: ApiRecord[];
 }
 
-/** Level 1 — one row per client + symbol. */
+/** Level 1 — one row per client + scrip. */
 export interface MainGridRow {
   id: string;
   ClientID: string;
@@ -78,6 +77,8 @@ export interface MainGridRow {
   ViolationQty: number;
   Product: string;
   PENALTY: number;
+  /** Spot used for the penalty. Not a grid column. */
+  SPOT: number | null;
 
   details: DetailGridRow[];
 }

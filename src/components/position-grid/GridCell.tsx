@@ -4,14 +4,16 @@ import { formatCell, isNumericKind } from '../../utils/gridFormat';
 interface GridCellProps<Row> {
   column: GridColumn<Row>;
   row: Row;
+  /** The cell the user clicked (what Ctrl+C copies). */
+  selected?: boolean;
 }
 
-export function GridCell<Row>({ column, row }: GridCellProps<Row>) {
+export function GridCell<Row>({ column, row, selected = false }: GridCellProps<Row>) {
   const value = column.getValue(row);
 
   if (column.kind === 'flag') {
     return (
-      <td className="pg-td">
+      <td className={selected ? 'pg-td is-selected' : 'pg-td'}>
         {value === true ? (
           <span className="pg-flag pg-flag--violation">Violation</span>
         ) : (
@@ -22,19 +24,28 @@ export function GridCell<Row>({ column, row }: GridCellProps<Row>) {
   }
 
   const classes = ['pg-td'];
+  if (selected) classes.push('is-selected');
   if (isNumericKind(column.kind)) {
     classes.push('pg-td--numeric');
     if (typeof value === 'number') {
       if (value === 0) classes.push('is-zero');
       else if (column.tone === 'alert') classes.push('is-alert');
+      else if (column.tone === 'gain') classes.push(value < 0 ? 'is-negative' : 'is-positive');
       else if (column.tone === 'signed' && value < 0) classes.push('is-negative');
     }
   }
 
   const text = formatCell(column.kind, value);
+  const href = column.getHref?.(row) ?? null;
   return (
     <td className={classes.join(' ')} title={column.kind === 'text' ? text : undefined}>
-      {text}
+      {href ? (
+        <a className="pg-cell-link" href={href}>
+          {text}
+        </a>
+      ) : (
+        text
+      )}
     </td>
   );
 }
