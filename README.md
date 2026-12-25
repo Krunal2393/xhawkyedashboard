@@ -110,3 +110,14 @@ the real reference tables.
 Still blank with demo data, because the cause is in the procedure or the position
 export, not in a reference table: Total PNL and Eq Pay In Pay Out (equity rows
 carry no DealerID), Monthly MTM (the pledge block is labelled 'F', not 'FO').
+
+## Database dump
+
+`db/dump/hawkeye.sql` is a full export of the `hawkeye` database: all tables
+with data (demo data included) and the seven stored procedures. To load it
+into an empty MySQL 8 database:
+
+```
+mysql -u root -p -e "CREATE DATABASE hawkeye"
+mysql -u root -p hawkeye < db/dump/hawkeye.sql
+```
