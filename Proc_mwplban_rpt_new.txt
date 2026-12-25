@@ -1,0 +1,149 @@
+create PROC Proc_mwplban_rpt-- Proc_mwplban_rpt ''                                          
+(   
+@LoginID VARCHAR(10)=''
+)  
+as
+SELECT
+    T2.DealerID,
+	CASE WHEN T2.TMCode=T2.DealerID THEN 'PRO' ELSE t2.DealerID END Name,
+	CASE WHEN T2.TMCode=T2.DealerID THEN 'PRO' ELSE 'CLIENT' END Branch,
+	'' Zone,
+    T2.SymbolSeries,
+    --T2.Series,
+    --T2.StrikePrice,
+    --FORMAT(T2.Expiry, 'dd-MMM-yyyy', 'en-US') AS Expiry,
+	T2.BUYQTY [Intraday Buy Qty],
+    T2.sellqty [Intraday Sell Qty],
+    T2.BOD [Base Fut EQ OI],
+    T2.NetPosnQty [Current FUT EQ OI],
+    T2.FutRate Spot,
+    T2.Delta [Span Delta],
+    T2.FutEqBasePosition,
+    T2.FutEqEODPosition,
+	--T2.VoilationFlag,
+    T2.VoilationQty
+	,CASE WHEN VoilationFlag='Y' THEN DBO.NMAX(DBO.NMIN(VoilationQty*FutRate*0.01,100000),5000) ELSE 0 END PENALTY,
+	'' [product],LASTRATE
+FROM(
+SELECT
+    T1.DealerID,
+    T1.SymbolSeries,
+    T1.Series,
+    T1.StrikePrice,
+    T1.Expiry,
+    T1.BOD,
+    T1.NetPosnQty,
+    T1.FutRate,
+    T1.Delta,
+    T1.FutEqBasePosition,
+    T1.FutEqEODPosition,
+	T1.Buyqty,
+    T1.SELLQTY,T1.LASTRATE,
+    -- Violation Flag
+    CASE
+        WHEN (SIGN(T1.FutEqBasePosition) = SIGN(T1.FutEqEODPosition) OR T1.FutEqEODPosition = 0)
+            THEN CASE WHEN ABS(T1.FutEqEODPosition) > ABS(T1.FutEqBasePosition)
+                    THEN 'Y' ELSE 'N' END
+        ELSE 'Y'
+    END AS VoilationFlag,
+    -- Violation Qty
+    CASE
+        WHEN SIGN(T1.FutEqBasePosition) = SIGN(T1.FutEqEODPosition)
+            THEN CASE WHEN ABS(T1.FutEqEODPosition) > ABS(T1.FutEqBasePosition)
+          
+            THEN ABS(T1.FutEqEODPosition) - ABS(T1.FutEqBasePosition)
+                      ELSE 0 END
+        ELSE ABS(T1.FutEqEODPosition)
+    END AS VoilationQty,T1.TMCode
+FROM (
+    SELECT
+        T.DealerID,
+        T.SymbolSeries,
+        T.Series,
+        T.StrikePrice,
+        T.Expiry,
+        T.BOD,
+        T.NetPosnQty,
+        ISNULL(S.LASTRATE,0) Futrate,
+		ISNULL(S.LASTRATE,0) LASTRATE,
+        T.Delta,
+        -- Clientwise Scripwise Aggregates (repeated for each contract)
+        SUM(T.BOD * T.Delta) OVER (PARTITION BY T.Dealerid,SymbolSeries,StrikePrice) AS FutEqBasePosition,
+        SUM(T.NetPosnQty * T.Delta) OVER (PARTITION BY T.Dealerid,SymbolSeries,StrikePrice) AS FutEqEODPosition
+		,TMCODE,(buyqty) buyqty
+        ,(sellqty) sellqty
+    FROM (
+		SELECT
+			A.DealerID,
+			CASE WHEN a.AZCat='F' THEN A.SymbolSeries + ' ' + replace(convert(varchar,A.Expiry,106),' ','')+                           
+              CASE WHEN strikeprice='0' THEN ' FUTURES' ELSE ' '+convert(varchar,StrikePrice)+' '+Convert(varchar,Series) END ELSE A.SymbolSeries END SymbolSeries,
+			A.Series,
+			A.StrikePrice,
+			A.Expiry,
+			SUM(A.BOD) BOD,
+			SUM(NetPosnQty) NetPosnQty,
+			MAX(A.DELTA) DELTA,
+			A.TMCode
+			,sum(buyqty) Buyqty
+            ,SUM(SELLQTY) SELLQTY
+		FROM(
+			SELECT
+				C.DealerID,
+				C.ScripCodeNse,
+				c.SymbolSeries,
+				C.xToken,
+				C.Series,
+				C.StrikePrice,
+				C.Expiry,
+				C.TMCode,
+				0 BOD,AZCat,
+				SUM(CASE WHEN BUYSELL=1 THEN TRADEQTY ELSE 0 END) BuyQty,
+                SUM(CASE WHEN BUYSELL=2 THEN TRADEQTY ELSE 0 END) SellQty,
+				SUM(C.BOD + CASE WHEN BuySell=0 THEN 0 ELSE ((BuySell+4)/BuySell-4) * TradeQty END) AS NetPosnQty,
+				MAX(ISNULL(SO.Delta,1)) AS Delta
+			FROM ClientPositionDaily C WITH (NOLOCK)
+			LEFT JOIN ScripMaster S WITH (NOLOCK)
+				   ON C.xToken = S.ScripCode
+			LEFT JOIN SpanOptions SO WITH (NOLOCK)
+				   ON C.xToken = SO.XTOKEN
+			WHERE [type] IN ('TD', 'BD','DD')
+			  AND ExchType = 'D'  --AND ClientCode='90372'
+		AND ScripCodeNse IN (SELECT ScripName FROM BANScrips WITH(NOLOCK) WHERE TYPE='X')
+		--AND ScripCodeNse IN ('SAIL')
+			GROUP BY C.Dealerid, C.ScripCodeNse,  C.xToken, C.Series, C.StrikePrice, C.Expiry,C.TMCode,c.SymbolSeries,c.AZCat
+			--HAVING SUM(C.BOD + CASE WHEN BuySell=0 THEN 0 ELSE ((BuySell+4)/BuySell-4) * TradeQty END) <> 0
+
+		  UNION ALL
+
+		  SELECT
+				C.CLIENT_CODE,
+				C.SYMBOL,
+				c.SYMBOL symbolseries,
+				C.xtoken,
+				C.OPTION_TYPE,
+				C.STRIKE_PRICE,
+				C.EXPIRY_DATE,
+				case when c.CLIENT_CODE='90372' then '90372' else '' end TMCODE,
+				SUM(C.NET_POSITION) AS BOD,'f' AZCat,
+				0 NetPosnQty,0 buyqty, 0 sellqty,
+				MAX(ISNULL(SO.Delta,1)) AS Delta
+			FROM MWPLBASEPOS02 C WITH (NOLOCK)
+			LEFT JOIN ScripMaster S WITH (NOLOCK)
+				   ON C.xToken = S.ScripCode
+			LEFT JOIN SpanOptions SO WITH (NOLOCK)
+				   ON C.xToken = SO.XTOKEN
+			WHERE ExchType = 'D'  --AND CLIENT_CODE='90372'
+			AND SYMBOL IN (SELECT ScripName FROM BANScrips WITH(NOLOCK) WHERE TYPE='X')
+			GROUP BY C.CLIENT_CODE, C.SYMBOL,  C.xToken, C.OPTION_TYPE, C.STRIKE_PRICE, C.EXPIRY_DATE
+		) AS A
+
+		GROUP BY A.Dealerid,A.ScripCodeNse,A.Series,A.StrikePrice,A.Expiry,a.TMCode,a.AZCat,a.SymbolSeries
+    ) AS T
+  LEFT JOIN SCRIPMASTER S WITH(NOLOCK) ON T.SymbolSeries=S.NAME AND S.ExchType='C' AND S.Exch='N' AND S.Series IN ('EQ','')
+) AS T1 
+WHERE T1.BOD <> 0
+) AS T2
+
+
+
+
